@@ -19,6 +19,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+try:
+    from typing import override
+except ImportError:
+
+    def override(fn: Any) -> Any:
+        return fn
+
+
 DEFAULT_UPSTREAM_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_CONTEXT_LIMIT = 1_007_997
 DEFAULT_OUTPUT_LIMIT = 128_000
@@ -342,6 +350,7 @@ class SidecarHandler(http.server.BaseHTTPRequestHandler):
         finally:
             self.server.record_usage(usage_record)
 
+    @override
     def log_message(self, format: str, *args: Any) -> None:
         return
 
