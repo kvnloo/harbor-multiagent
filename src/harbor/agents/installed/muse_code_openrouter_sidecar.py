@@ -17,14 +17,17 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-try:
+if TYPE_CHECKING:
     from typing import override
-except ImportError:
+else:
+    try:
+        from typing import override
+    except ImportError:
 
-    def override(fn: Any) -> Any:
-        return fn
+        def override(fn: Any) -> Any:
+            return fn
 
 
 DEFAULT_UPSTREAM_BASE_URL = "https://openrouter.ai/api/v1"
