@@ -10,7 +10,7 @@ import sys
 import tarfile
 import traceback
 from contextvars import ContextVar
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, patch
@@ -1345,6 +1345,26 @@ class TestAntigravityStreamUsage:
 
         assert self._agent(temp_dir)._stream_usage_totals() == (42, 7, 12)
 
+    @pytest.mark.asyncio
+    async def test_resumed_run_excludes_usage_of_earlier_runs(
+        self, temp_dir, monkeypatch
+    ):
+        # agy --continue emits steps for the new turn only, but its result
+        # aggregate covers the whole conversation (agy 1.6.1).
+        monkeypatch.setenv("GEMINI_API_KEY", "k")
+        agent = self._agent(temp_dir)
+        self._log(
+            temp_dir,
+            self._step(4, input_tokens=100, output_tokens=10),
+            self._result(input_tokens=250, output_tokens=30),
+        )
+
+        await agent.resume("next step", _mock_environment(), AgentContext())
+        assert agent._stream_usage_totals() == (100, 10, 0)
+
+        await agent.run("fresh session", _mock_environment(), AgentContext())
+        assert agent._stream_usage_totals() == (250, 30, 0)
+
     def test_repeated_updates_for_one_step_are_counted_once(self, temp_dir):
         # Only terminal updates carry usage. An interrupted stream is where a
         # repeat would appear.
@@ -2174,6 +2194,86 @@ class TestAntigravityRunCommand:
         assert collect is not None
         assert "antigravity-conversation.db" in collect
 
+    def test_declares_resume(self):
+        assert AntigravityCli.capabilities.resume is True
+
+    @pytest.mark.asyncio
+    async def test_only_resume_continues_the_native_session(self, temp_dir):
+        agent = self._agent(temp_dir)
+
+        launches = []
+        for invoke in (agent.run, agent.resume, agent.run):
+            env = _mock_environment()
+            await invoke("do the task", env, AsyncMock())
+            launches.append(_agy_call(env).kwargs["command"])
+
+        assert ["--continue " in command for command in launches] == [
+            False,
+            True,
+            False,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_custom_environment_logs_dir_is_used_for_every_log(self, temp_dir):
+        env = _mock_environment()
+        agent = self._agent(
+            temp_dir, environment_logs_dir=PurePosixPath("/logs/user-agent")
+        )
+
+        await agent.run("do the task", env, AsyncMock())
+
+        commands = _commands(env)
+        assert not any("/logs/agent" in command for command in commands)
+        launch = _agy_call(env).kwargs["command"]
+        assert "mkdir -p /logs/user-agent; $HOME/.local/bin/agy " in launch
+        assert "2>/logs/user-agent/antigravity-cli.err" in launch
+        assert "| tee /logs/user-agent/antigravity-stream.jsonl" in launch
+        assert "/logs/user-agent/antigravity-cli.err >&2" in launch
+        collect = next(c for c in commands if "transcript_full.jsonl" in c)
+        assert collect.count(" /logs/user-agent/antigravity-") == 4
+
+    @pytest.mark.asyncio
+    @pytest.mark.skipif(sys.platform != "linux", reason="Requires GNU find -printf")
+    @pytest.mark.parametrize(
+        ("transcript", "collected"),
+        [
+            (
+                ".gemini/antigravity-cli/brain/c/transcript_full.jsonl",
+                "antigravity-cli.trajectory.jsonl",
+            ),
+            (
+                ".agy/antigravity-cli/tmp/session-1.json",
+                "antigravity-cli.trajectory.json",
+            ),
+        ],
+    )
+    async def test_collect_command_copies_into_quoted_logs_dir(
+        self, temp_dir, transcript, collected
+    ):
+        home = temp_dir / "home"
+        logs = temp_dir / "agent logs"
+        logs.mkdir()
+        conversations = home / ".gemini/antigravity-cli/conversations"
+        conversations.mkdir(parents=True)
+        (conversations / "c.db").write_text("db")
+        (conversations / "c.db-wal").write_text("wal")
+        source = home / transcript
+        source.parent.mkdir(parents=True)
+        source.write_text("transcript")
+        agent = self._agent(temp_dir, environment_logs_dir=PurePosixPath(logs))
+
+        subprocess.run(
+            ["bash", "-c", agent._build_collect_trajectory_command(scoped=False)],
+            env={**os.environ, "HOME": str(home)},
+            check=True,
+        )
+
+        assert {path.name: path.read_text() for path in logs.iterdir()} == {
+            collected: "transcript",
+            "antigravity-conversation.db": "db",
+            "antigravity-conversation.db-wal": "wal",
+        }
+
 
 class TestAntigravityCliEnvForwarding:
     """``AGY_CLI_*`` environment variables ride into the agy process env."""
@@ -2603,6 +2703,37 @@ class TestInstallBinaryPath:
 
         env.upload_file.assert_not_awaited()
         assert any("install.sh" in c for c in _commands(env))
+
+    @pytest.mark.asyncio
+    async def test_unpinned_install_keeps_an_existing_agy(self, temp_dir):
+        env = _mock_environment()
+        env.exec.return_value.stdout = "1.5.3\n"
+        agent = self._agent(temp_dir)
+
+        await agent.install(env)
+
+        assert _commands(env) == ["$HOME/.local/bin/agy --version"]
+        assert agent.version() == "1.5.3"
+
+    @pytest.mark.asyncio
+    async def test_pinned_install_replaces_a_different_existing_agy(self, temp_dir):
+        installed = "1.5.2\n"
+
+        async def _exec(**kwargs):
+            nonlocal installed
+            if "releases/download" in kwargs["command"]:
+                installed = "1.5.3\n"
+            return AsyncMock(return_code=0, stdout=installed, stderr="")
+
+        env = _mock_environment()
+        env.exec.side_effect = _exec
+        agent = self._agent(temp_dir, version="1.5.3")
+
+        with patch.object(agent, "ensure_system_dependencies", new=AsyncMock()):
+            await agent.install(env)
+
+        assert any("version=1.5.3; " in command for command in _commands(env))
+        assert agent.version() == "1.5.3"
 
     @pytest.mark.asyncio
     @pytest.mark.skipif(

@@ -148,6 +148,7 @@ class AntigravityCli(BaseInstalledAgent):
         reasoning_effort=True,
         native_web_tools=True,
         atif=True,
+        resume=True,
         skills=True,
         mcp_servers=True,
     )
@@ -462,6 +463,9 @@ class AntigravityCli(BaseInstalledAgent):
                     'install -D -m 755 "$tmp/antigravity" "$HOME/.local/bin/agy"'
                 ),
             )
+        elif await self.is_requested_version_installed(environment):
+            self.logger.debug("agy is already available at the requested version")
+            return
         else:
             await self.ensure_system_dependencies(environment, ("curl",))
             await self.exec_as_agent(
@@ -1164,6 +1168,7 @@ class AntigravityCli(BaseInstalledAgent):
 
     _STREAM_LOG_FILENAME = "antigravity-stream.jsonl"
     _STDERR_LOG_FILENAME = "antigravity-cli.err"
+    _last_run_was_resume: bool = False
 
     def _stream_usage_totals(self) -> tuple[int, int, int] | None:
         """Return (prompt, completion, cached) tokens from the stream-json log.
@@ -1175,6 +1180,8 @@ class AntigravityCli(BaseInstalledAgent):
 
         Prefers the ``result`` aggregate and falls back to summing the steps,
         so a run killed before the result event still reports what it spent.
+        After ``--continue`` the aggregate covers the whole conversation while
+        steps cover only this run, so a resumed run always sums the steps.
         Returns None when the log has no usage at all.
 
         ``cache_read_tokens`` is disjoint from ``input_tokens`` in the stream
@@ -1255,7 +1262,7 @@ class AntigravityCli(BaseInstalledAgent):
                         step_totals.get(step_index), usage_totals
                     )
 
-        if result_total is not None:
+        if result_total is not None and not self._last_run_was_resume:
             return result_total
         if step_totals or unkeyed_totals:
             return _sum([*step_totals.values(), *unkeyed_totals])
@@ -1492,36 +1499,37 @@ class AntigravityCli(BaseInstalledAgent):
         ``~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/`` and
         the complete tool-call record (the only one that survives a mid-turn
         cutoff) to ``~/.gemini/antigravity-cli/conversations/<uuid>.db``
-        (verified live on 1.1.14). Both are copied into /logs/agent; the
+        (verified live on 1.1.14). Both are copied into the agent logs dir; the
         pre-1.1 ``~/.agy`` location stays as a fallback for older binaries.
         Parsing the transcript into ATIF is #2687's job — this only collects.
         ``scoped`` limits collection to files newer than the run marker so a
         retained container cannot leak a previous run's trajectory.
         """
         newer = f"-newer {self._RUN_MARKER} " if scoped else ""
+        logs = shlex.quote(self.environment_logs_dir.as_posix())
         # Tab-separated mtime sort survives paths with spaces.
         return (
             'src=$(find "$HOME/.gemini/antigravity-cli/brain" -type f '
             f"-name 'transcript_full.jsonl' {newer}"
             "-printf '%T@\\t%p\\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); "
             'if [ -n "$src" ]; then '
-            'cp -- "$src" /logs/agent/antigravity-cli.trajectory.jsonl; '
+            f'cp -- "$src" {logs}/antigravity-cli.trajectory.jsonl; '
             "else "
             'src=$(find "$HOME/.agy/antigravity-cli/tmp" -type f '
             "\\( -name 'session-*.jsonl' -o -name 'session-*.json' \\) "
             f"{newer}"
             "-printf '%T@\\t%p\\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); "
             'if [ -n "$src" ]; then '
-            'cp -- "$src" "/logs/agent/antigravity-cli.trajectory.${src##*.}"; '
+            f'cp -- "$src" {logs}/antigravity-cli.trajectory."${{src##*.}}"; '
             "fi; fi; "
             'db=$(find "$HOME/.gemini/antigravity-cli/conversations" -type f '
             f"-name '*.db' {newer}"
             "-printf '%T@\\t%p\\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); "
             'if [ -n "$db" ]; then '
-            'cp -- "$db" /logs/agent/antigravity-conversation.db; '
+            f'cp -- "$db" {logs}/antigravity-conversation.db; '
             "for ext in -wal -shm; do "
             '[ -f "${db}${ext}" ] && '
-            'cp -- "${db}${ext}" "/logs/agent/antigravity-conversation.db${ext}"; '
+            f'cp -- "${{db}}${{ext}}" {logs}/antigravity-conversation.db"${{ext}}"; '
             "done; fi; true"
         )
 
@@ -1728,6 +1736,7 @@ class AntigravityCli(BaseInstalledAgent):
         context: AgentContext,
     ) -> None:
         escaped_instruction = shlex.quote(instruction)
+        self._last_run_was_resume = self._resume
 
         if not self.model_name:
             raise ValueError("Model name is required")
@@ -1865,6 +1874,9 @@ class AntigravityCli(BaseInstalledAgent):
             else ""
         )
 
+        logs = shlex.quote(self.environment_logs_dir.as_posix())
+        resume_flag = "--continue " if self._resume else ""
+
         # Scope trajectory collection to this run; on failure collect
         # unscoped rather than lose the trajectory entirely.
         marker_created = False
@@ -1878,6 +1890,7 @@ class AntigravityCli(BaseInstalledAgent):
             await self.exec_as_agent(
                 environment,
                 command=(
+                    f"mkdir -p {logs}; "
                     f"$HOME/.local/bin/agy --dangerously-skip-permissions "
                     f"--print-timeout {self._PRINT_TIMEOUT} "
                     # The step transcript carries no usage data, so token and
@@ -1888,7 +1901,7 @@ class AntigravityCli(BaseInstalledAgent):
                     # agy anchors bare-filename file-tool writes to its own
                     # scratch dir instead of the task workdir (agy 1.1.14).
                     f'--add-dir "$PWD" '
-                    f"{model_flag}{effort_flag}{extra_flags}--prompt={escaped_instruction} "
+                    f"{resume_flag}{model_flag}{effort_flag}{extra_flags}--prompt={escaped_instruction} "
                     # agy logs heavily to stderr. Sharing one pipe would let a
                     # stderr line land inside a JSON record larger than
                     # PIPE_BUF. Replaying the stderr afterwards keeps API and
@@ -1899,11 +1912,11 @@ class AntigravityCli(BaseInstalledAgent):
                     # bytes rather than lines, since agy keeps logging after a
                     # failed call and a small line window drops the one line
                     # that selects a targeted retry policy.
-                    f"2>/logs/agent/{self._STDERR_LOG_FILENAME} </dev/null "
-                    f"| tee /logs/agent/{self._STREAM_LOG_FILENAME}; "
+                    f"2>{logs}/{self._STDERR_LOG_FILENAME} </dev/null "
+                    f"| tee {logs}/{self._STREAM_LOG_FILENAME}; "
                     f"rc=$?; if [ $rc -ne 0 ]; then "
                     f"tail -c {self._STDERR_REPLAY_BYTES} "
-                    f"/logs/agent/{self._STDERR_LOG_FILENAME} >&2; fi; "
+                    f"{logs}/{self._STDERR_LOG_FILENAME} >&2; fi; "
                     f"exit $rc"
                 ),
                 env=env,
