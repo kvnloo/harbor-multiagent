@@ -66,9 +66,13 @@ class MuseCodeOptions(InstalledAgentOptions):
         str | None,
         Cli("--base-url", fallback="MUSE_CODE_BASE_URL"),
     ] = Field(default=None, description="Muse API base URL.")
+    openrouter_sidecar: bool = Field(
+        default=False,
+        description="Run a localhost OpenRouter Responses API sidecar for openrouter/* models.",
+    )
     openrouter_provider: list[str] | None = Field(
         default=None,
-        description="Pin OpenRouter upstream provider slug(s) for openrouter/* models.",
+        description="Pin OpenRouter upstream provider slug(s) for openrouter/* models (implies openrouter_sidecar=True).",
     )
 
     @field_validator("openrouter_provider", mode="before")
@@ -156,24 +160,37 @@ class MuseCode(BaseInstalledAgent):
             or self._base_config["schema_version"] != 1
         ):
             raise ValueError("Muse settings require schema_version 1")
-        if self.options.openrouter_provider and not self._uses_openrouter_sidecar():
-            raise ValueError(
-                "openrouter_provider is only supported with openrouter/* models"
+        if self._wants_openrouter_sidecar():
+            provider = (
+                parse_model_name(
+                    self.model_name,
+                    skip_model_parsing=self.skip_model_parsing,
+                )[0]
+                if self.model_name
+                else None
             )
-        if (
-            self._uses_openrouter_sidecar()
-            and "endpoint_transport" in self._base_config
-        ):
-            raise ValueError(
-                "openrouter/* models manage settings.endpoint_transport automatically; "
-                "remove endpoint_transport from config"
-            )
+            if provider != "openrouter":
+                raise ValueError(
+                    "openrouter_sidecar and openrouter_provider are only supported "
+                    "with openrouter/* models"
+                )
+            if "endpoint_transport" in self._base_config:
+                raise ValueError(
+                    "openrouter_sidecar manages settings.endpoint_transport "
+                    "automatically; remove endpoint_transport from config"
+                )
         self._session_id: str | None = None
         # Validate transport/config conflicts before starting a sandbox.
         self._build_effective_config()
 
+    def _wants_openrouter_sidecar(self) -> bool:
+        return bool(self.options.openrouter_sidecar or self.options.openrouter_provider)
+
     def _uses_openrouter_sidecar(self) -> bool:
-        return self.model_connection.provider == "openrouter"
+        return (
+            self._wants_openrouter_sidecar()
+            and self.model_connection.provider == "openrouter"
+        )
 
     @staticmethod
     @override

@@ -1052,6 +1052,12 @@ def test_openrouter_provider_validation_and_config_conflict(tmp_path) -> None:
             model_name="meta/muse-ember-1.1",
             openrouter_provider="meta",
         )
+    with pytest.raises(ValueError, match=r"openrouter/\* models"):
+        MuseCode(
+            logs_dir=tmp_path,
+            model_name="meta/muse-ember-1.1",
+            openrouter_sidecar=True,
+        )
     with pytest.raises(ValueError, match="must not be empty"):
         MuseCode(
             logs_dir=tmp_path,
@@ -1062,6 +1068,7 @@ def test_openrouter_provider_validation_and_config_conflict(tmp_path) -> None:
         MuseCode(
             logs_dir=tmp_path,
             model_name="openrouter/meta/muse-ember-1.1",
+            openrouter_sidecar=True,
             config={"endpoint_transport": {"base_url": "https://custom.test/v1"}},
         )
 
