@@ -1001,3 +1001,202 @@ async def test_resume_regenerates_neutral_runtime_from_existing_logs_and_handoff
     target = tmp_path / "local-data/muse/sessions" / SESSION
     assert target.is_file()
     assert source.read_bytes() == original_session
+
+
+@pytest.mark.parametrize(
+    "provider_arg", ["google-vertex/global", ["meta", "google-vertex/global"]]
+)
+@pytest.mark.asyncio
+async def test_openrouter_model_uses_localhost_sidecar_and_pins_provider(
+    tmp_path, provider_arg
+) -> None:
+    agent = MuseCode(
+        logs_dir=tmp_path,
+        environment_logs_dir=PurePosixPath("/logs/agent"),
+        model_name="openrouter/meta/muse-ember-1.1",
+        extra_env={"OPENROUTER_API_KEY": "or-secret-key"},
+        reasoning_effort="high",
+        openrouter_provider=provider_arg,
+    )
+    environment = _environment()
+    uploaded = {}
+
+    async def upload(source, target):
+        uploaded[str(target)] = Path(source).read_text()
+
+    environment.upload_file.side_effect = upload
+    await agent.run("solve task", environment, AgentContext())
+
+    assert agent._sidecar_path in uploaded
+    assert "SidecarServer" in uploaded[agent._sidecar_path]
+    run_call = environment.exec.await_args_list[-1]
+    command = run_call.kwargs["command"]
+    env = run_call.kwargs["env"]
+    assert "python3 /tmp/runtime-muse/agent/openrouter_sidecar.py" in command
+    assert "--model meta/muse-ember-1.1" in command
+    assert "--base-url" not in command
+    assert "or-secret-key" not in command
+    assert env["OPENROUTER_API_KEY"] == "or-secret-key"
+    assert env["META_API_KEY"] == MuseCode._SIDECAR_LOCAL_TOKEN
+    assert env["MUSE_OPENROUTER_MODEL"] == "meta/muse-ember-1.1"
+    expected_providers = (
+        [provider_arg] if isinstance(provider_arg, str) else provider_arg
+    )
+    assert json.loads(env["MUSE_OPENROUTER_PROVIDER_ONLY"]) == expected_providers
+
+
+def test_openrouter_provider_validation_and_config_conflict(tmp_path) -> None:
+    with pytest.raises(ValueError, match=r"openrouter/\* models"):
+        MuseCode(
+            logs_dir=tmp_path,
+            model_name="meta/muse-ember-1.1",
+            openrouter_provider="meta",
+        )
+    with pytest.raises(ValueError, match=r"openrouter/\* models"):
+        MuseCode(
+            logs_dir=tmp_path,
+            model_name="meta/muse-ember-1.1",
+            openrouter_sidecar=True,
+        )
+    with pytest.raises(ValueError, match="must not be empty"):
+        MuseCode(
+            logs_dir=tmp_path,
+            model_name="openrouter/meta/muse-ember-1.1",
+            openrouter_provider="  ",
+        )
+    with pytest.raises(ValueError, match="endpoint_transport"):
+        MuseCode(
+            logs_dir=tmp_path,
+            model_name="openrouter/meta/muse-ember-1.1",
+            openrouter_sidecar=True,
+            config={"endpoint_transport": {"base_url": "https://custom.test/v1"}},
+        )
+
+
+def test_openrouter_sidecar_rewrites_streams_and_records_cost(tmp_path) -> None:
+    import http.server
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from harbor.agents.installed.muse_code_openrouter_sidecar import SidecarServer
+
+    received: list[tuple[dict, dict]] = []
+
+    class FakeUpstream(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length))
+            received.append((dict(self.headers), body))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            event = {
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_1",
+                    "status": "completed",
+                    "model": "meta/muse-ember-1.1",
+                    "usage": {
+                        "input_tokens": 1000,
+                        "input_tokens_details": {"cached_tokens": 900},
+                        "output_tokens": 50,
+                        "cost": 0.00125,
+                    },
+                },
+            }
+            self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+            self.wfile.flush()
+
+        def log_message(self, *args):
+            return
+
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeUpstream)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    usage_log = tmp_path / MuseCode._SIDECAR_USAGE_FILENAME
+    sidecar = SidecarServer(
+        ("127.0.0.1", 0),
+        api_key="or-test-key",
+        upstream_base_url=f"http://127.0.0.1:{upstream.server_address[1]}/v1",
+        model_id="meta/muse-ember-1.1",
+        provider_only=["google-vertex/global"],
+        local_token="local-secret",
+        usage_log_path=usage_log,
+        fetch_limits=False,
+    )
+    threading.Thread(target=sidecar.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{sidecar.server_address[1]}"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(f"{base}/muse-code/models", timeout=5)
+        assert err.value.code == 401
+
+        req = urllib.request.Request(
+            f"{base}/muse-code/models",
+            headers={"Authorization": "Bearer local-secret"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            catalog = json.loads(resp.read())
+        assert catalog["data"][0]["id"] == "meta/muse-ember-1.1"
+        assert catalog["data"][0]["metadata"]["muse-code"]["tool_call"] is True
+
+        post = urllib.request.Request(
+            f"{base}/v1/responses",
+            data=json.dumps(
+                {
+                    "model": "muse-ember-1.1",
+                    "prompt_cache_key": "sess-123",
+                    "input": "hello",
+                    "stream": True,
+                }
+            ).encode("utf-8"),
+            headers={
+                "Authorization": "Bearer local-secret",
+                "Content-Type": "application/json",
+            },
+        )
+        with urllib.request.urlopen(post, timeout=5) as resp:
+            streamed = resp.read().decode("utf-8")
+        assert '"response.completed"' in streamed
+    finally:
+        sidecar.shutdown()
+        sidecar.server_close()
+        upstream.shutdown()
+        upstream.server_close()
+
+    assert len(received) == 1
+    hdrs, body = received[0]
+    assert hdrs.get("Authorization") == "Bearer or-test-key"
+    assert body["model"] == "meta/muse-ember-1.1"
+    assert body["session_id"] == "sess-123"
+    assert body["provider"] == {
+        "only": ["google-vertex/global"],
+        "allow_fallbacks": False,
+    }
+    rows = [json.loads(line) for line in usage_log.read_text().splitlines()]
+    assert len(rows) == 1
+    assert rows[0]["cost_usd"] == pytest.approx(0.00125)
+    assert rows[0]["cached_tokens"] == 900
+
+
+def test_populate_context_sums_sidecar_cost_after_resume_offset(tmp_path) -> None:
+    _write_session(tmp_path / "sessions" / SESSION, _events())
+    _manifest(tmp_path, sidecar_usage_start=1)
+    (tmp_path / MuseCode._SIDECAR_USAGE_FILENAME).write_text(
+        json.dumps({"cost_usd": 0.50})
+        + "\n"
+        + json.dumps({"cost_usd": 0.01})
+        + "\n"
+        + json.dumps({"cost_usd": 0.025})
+        + "\n"
+    )
+    agent = MuseCode(
+        logs_dir=tmp_path,
+        model_name="openrouter/meta/muse-ember-1.1",
+        extra_env={"OPENROUTER_API_KEY": "or-key"},
+    )
+    context = AgentContext()
+    agent.populate_context_post_run(context)
+    assert context.cost_usd == pytest.approx(0.035)
+    trajectory = json.loads((tmp_path / "trajectory.json").read_text())
+    assert trajectory["final_metrics"]["total_cost_usd"] == pytest.approx(0.035)
