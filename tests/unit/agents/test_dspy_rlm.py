@@ -14,6 +14,7 @@ from harbor.agents.dspy_rlm import (
 from harbor.environments.base import ExecResult
 from harbor.models.agent.context import AgentContext
 from harbor.models.agent.name import AgentName
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 pytestmark = pytest.mark.unit
 
@@ -589,7 +590,10 @@ async def test_model_names_reach_dspy_main_and_sub_lms(
     logs_dir, mock_env, requested, expected
 ):
     agent = DspyRlmAgent(
-        logs_dir=logs_dir, model_name=requested, sub_model_name=requested
+        logs_dir=logs_dir,
+        model_name=requested,
+        model_provider=openrouter_pin(requested),
+        sub_model_name=requested,
     )
     _, dspy = await _run_agent(agent, mock_env)
     assert [call.args[0] for call in dspy.LM.call_args_list] == [expected, expected]
@@ -611,6 +615,7 @@ async def test_explicit_format_reaches_dspy_client(
     agent = DspyRlmAgent(
         logs_dir=logs_dir,
         model_name=requested,
+        model_provider=openrouter_pin(requested, skip=skip_model_parsing),
         model_api_format=model_api_format,
         skip_model_parsing=skip_model_parsing,
         model_api_key_name="SELECTED_KEY",

@@ -1486,6 +1486,7 @@ class TestCostFallback:
         agent = ClaudeCode(
             logs_dir=temp_dir,
             model_name=f"openrouter/{step_model}:nitro",
+            model_provider=["openai"],
             extra_env={"OPENROUTER_API_KEY": "test-token"},
         )
         assert (

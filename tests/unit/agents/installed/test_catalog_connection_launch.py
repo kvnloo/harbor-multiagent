@@ -10,12 +10,13 @@ from harbor.agents.installed.muse_code import MuseCode
 from harbor.agents.installed.fx import Fx
 from harbor.agents.installed.fx_dev import FxDev
 from harbor.agents.installed.rovodev_cli import RovodevCli
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 async def test_catalog_model_forwarded_to_native_environment(tmp_path):
     agent = RovodevCli(
         logs_dir=tmp_path,
-        model_name="openrouter/anthropic/model",
+        model_name="vercel_ai_gateway/anthropic/model",
         extra_env={
             "ROVODEV_USER_EMAIL": "user@example.com",
             "ROVODEV_USER_API_TOKEN": "synthetic-token",
@@ -33,6 +34,7 @@ async def test_catalog_model_forwarded_to_native_environment(tmp_path):
     )
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("provider", ["openai", "openrouter", "vercel_ai_gateway"])
 @pytest.mark.parametrize("agent_cls", [CopilotCli, MuseCode])
 async def test_provider_endpoint_key_and_model_reach_launch(
@@ -54,6 +56,7 @@ async def test_provider_endpoint_key_and_model_reach_launch(
     agent = agent_cls(
         logs_dir=tmp_path,
         model_name=f"{provider}/{model}",
+        model_provider=openrouter_pin(f"{provider}/{model}"),
         extra_env={key_name: "selected"},
     )
     environment = AsyncMock()
@@ -84,6 +87,7 @@ async def test_provider_endpoint_key_and_model_reach_launch(
         assert launch.kwargs["env"]["META_API_KEY"] == "selected"
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "model_api_format,provider_type,wire_api",
     [
@@ -100,6 +104,7 @@ async def test_copilot_explicit_format_and_skip_are_independent(
     agent = CopilotCli(
         logs_dir=tmp_path,
         model_name=slug,
+        model_provider=openrouter_pin(slug, skip=skip),
         skip_model_parsing=skip,
         base_url="http://localhost:8123/v1",
         model_api_key_name="MY_KEY",
@@ -150,6 +155,7 @@ def test_muse_model_and_explicit_connection_are_forwarded_together(skip, tmp_pat
     agent = MuseCode(
         logs_dir=tmp_path,
         model_name=slug,
+        model_provider=openrouter_pin(slug, skip=skip),
         skip_model_parsing=skip,
         base_url="http://localhost:8123/v1",
         model_api_key_name="MY_KEY",
@@ -261,6 +267,7 @@ def test_copilot_messages_uses_anthropic_root_endpoint(endpoint, tmp_path):
     agent = CopilotCli(
         logs_dir=tmp_path,
         model_name="openrouter/anthropic/model",
+        model_provider=["openai"],
         base_url=endpoint,
         model_api_format="anthropic_messages",
         extra_env={"OPENROUTER_API_KEY": "selected"},

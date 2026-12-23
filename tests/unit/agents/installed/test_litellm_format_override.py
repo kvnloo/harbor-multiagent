@@ -11,8 +11,10 @@ from harbor.agents.installed.aider import Aider
 from harbor.agents.installed.mini_swe_agent import MiniSweAgent
 from harbor.agents.installed.swe_agent import SweAgent
 from harbor.models.agent.context import AgentContext
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_class", [Aider, MiniSweAgent, SweAgent])
 @pytest.mark.parametrize("skip", [False, True])
 @pytest.mark.parametrize(
@@ -30,6 +32,7 @@ async def test_explicit_format_controls_model_endpoint_and_key(
         agent = agent_class(
             logs_dir=tmp_path,
             model_name=slug,
+            model_provider=openrouter_pin(slug, skip=skip),
             model_api_format=model_api_format,
             skip_model_parsing=skip,
             model_api_key_name="CUSTOM_KEY",
@@ -62,12 +65,14 @@ async def test_explicit_format_controls_model_endpoint_and_key(
         assert json.loads(value)["custom_llm_provider"] == transport
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_class", [Aider, MiniSweAgent, SweAgent])
 async def test_explicit_messages_leaves_endpoint_to_client(tmp_path, agent_class):
     with patch.dict("os.environ", {}, clear=True):
         agent = agent_class(
             logs_dir=tmp_path,
             model_name="openrouter/anthropic/claude-sonnet-4",
+            model_provider=["openai"],
             model_api_format="anthropic_messages",
             extra_env={"OPENROUTER_API_KEY": "chosen"},
         )
@@ -89,12 +94,14 @@ async def test_explicit_messages_leaves_endpoint_to_client(tmp_path, agent_class
     assert "api_base=" not in launch["command"]
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("skip", [False, True])
 async def test_mini_responses_override_wins_over_native_model_class(tmp_path, skip):
     with patch.dict("os.environ", {}, clear=True):
         agent = MiniSweAgent(
             logs_dir=tmp_path,
             model_name="openrouter/openai/gpt-6",
+            model_provider=openrouter_pin("openrouter/openai/gpt-6", skip=skip),
             model_api_format="openai_responses",
             skip_model_parsing=skip,
             base_url="https://proxy.example/v1",
@@ -128,11 +135,13 @@ async def test_mini_responses_override_wins_over_native_model_class(tmp_path, sk
     assert native_kwargs["extra_body"] == {"custom_setting": True}
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 async def test_swe_format_override_controls_native_completion_kwargs(tmp_path):
     with patch.dict("os.environ", {}, clear=True):
         agent = SweAgent(
             logs_dir=tmp_path,
             model_name="openrouter/openai/gpt-6",
+            model_provider=["openai"],
             model_api_format="anthropic_messages",
             extra_env={"OPENROUTER_API_KEY": "chosen"},
             completion_kwargs={

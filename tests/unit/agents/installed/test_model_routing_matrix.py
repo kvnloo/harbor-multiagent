@@ -26,6 +26,7 @@ from harbor.agents.installed.strands import Strands
 from harbor.agents.installed.swe_agent import SweAgent
 from harbor.agents.installed.vibe import Vibe
 from harbor.models.agent.context import AgentContext
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 def test_nemo_unknown_aws_prefix_remains_opaque(tmp_path):
@@ -97,6 +98,7 @@ def test_nemo_explicit_aliases_reach_config_and_environment(tmp_path):
         assert emitted["AWS_REGION"] == "us-east-1"
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_class", [OpenHands, OpenHandsSDK])
 @pytest.mark.parametrize("ambient_key", ["old-openai-key", ""])
 @pytest.mark.parametrize("provider_url", [None, "https://router.test/api/v1"])
@@ -113,7 +115,9 @@ async def test_openhands_selected_backend_beats_ambient_generic_connection(
         host["OPENROUTER_BASE_URL"] = provider_url
     with patch.dict(os.environ, host, clear=True):
         agent = agent_class(
-            logs_dir=tmp_path, model_name="openrouter/anthropic/claude-sonnet-4"
+            logs_dir=tmp_path,
+            model_name="openrouter/anthropic/claude-sonnet-4",
+            model_provider=["openai"],
         )
         connection = agent.model_connection
         assert connection.api_key == "router-key"
@@ -133,6 +137,7 @@ async def test_openhands_selected_backend_beats_ambient_generic_connection(
         assert runtime["LLM_BASE_URL"] == provider_url
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_class", [OpenHands, OpenHandsSDK])
 @pytest.mark.parametrize("explicit_provider_url", [False, True])
 async def test_openhands_generic_fallback_preserves_its_endpoint(
@@ -157,6 +162,7 @@ async def test_openhands_generic_fallback_preserves_its_endpoint(
         agent = agent_class(
             logs_dir=tmp_path,
             model_name="openrouter/anthropic/claude-sonnet-4",
+            model_provider=["openai"],
             extra_env=extra_env,
         )
         assert agent.model_connection.api_key == "proxy-key"
@@ -172,6 +178,7 @@ async def test_openhands_generic_fallback_preserves_its_endpoint(
     assert runtime["LLM_BASE_URL"] == expected_url
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_class", [OpenHands, OpenHandsSDK])
 @pytest.mark.parametrize("explicit_key", ["proxy-key", ""])
 async def test_openhands_selects_scoped_provider_before_native_destination(
@@ -185,6 +192,7 @@ async def test_openhands_selects_scoped_provider_before_native_destination(
         agent = agent_class(
             logs_dir=tmp_path,
             model_name="openrouter/anthropic/claude-sonnet-4",
+            model_provider=["openai"],
             extra_env={
                 "OPENROUTER_API_KEY": "explicit-router-key",
                 "LLM_API_KEY": explicit_key,
@@ -216,6 +224,7 @@ def _environment():
     )
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "agent_class,model_option,credential_env",
     [
@@ -273,6 +282,7 @@ async def test_openrouter_route_reaches_run(
     agent = agent_class(
         logs_dir=tmp_path,
         model_name=model,
+        model_provider=openrouter_pin(model),
         extra_env={
             "OPENROUTER_API_KEY": "router-token",
             "ANTHROPIC_API_KEY": "wrong-token",
@@ -384,7 +394,9 @@ def test_native_provider_config_and_acp_agree(tmp_path, agent_class):
 
 def test_deerflow_model_entry_preserves_openrouter_namespace(tmp_path):
     agent = DeerFlow(
-        logs_dir=tmp_path, model_name="openrouter/anthropic/claude-sonnet-4:free"
+        logs_dir=tmp_path,
+        model_name="openrouter/anthropic/claude-sonnet-4:free",
+        model_provider=["openai"],
     )
     entry = agent._model_entry()
     assert entry["model"] == "anthropic/claude-sonnet-4:free"
@@ -413,13 +425,18 @@ def test_deerflow_model_entry_preserves_openrouter_namespace(tmp_path):
 def test_strands_and_nemo_emit_native_ids(
     tmp_path, requested, model_id, provider, backend
 ):
-    agent = Strands(logs_dir=tmp_path, model_name=requested)
+    agent = Strands(
+        logs_dir=tmp_path,
+        model_name=requested,
+        model_provider=openrouter_pin(requested),
+    )
     config = agent._runner_config(_environment(), agent.model_connection)
     assert config["model_id"] == model_id
     assert config["model_provider"] == provider
     nemo = NemoAgent(
         logs_dir=tmp_path,
         model_name=requested,
+        model_provider=openrouter_pin(requested),
         extra_env={"OPENROUTER_API_KEY": "token"},
     )
     document = yaml.safe_load(
@@ -433,11 +450,13 @@ def test_strands_and_nemo_emit_native_ids(
         assert llm["base_url"] == "https://openrouter.ai/api/v1"
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.asyncio
 async def test_vibe_openrouter_config_and_credential(tmp_path):
     agent = Vibe(
         logs_dir=tmp_path,
         model_name="openrouter/anthropic/claude-sonnet-4:free",
+        model_provider=["openai"],
         extra_env={"OPENROUTER_API_KEY": "token"},
     )
     config = agent._build_config_toml()
@@ -463,6 +482,7 @@ def _langgraph_project(tmp_path: Path) -> Path:
     return project
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.asyncio
 async def test_langgraph_openrouter_reaches_runner_configuration(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "wrong-token")
@@ -470,6 +490,7 @@ async def test_langgraph_openrouter_reaches_runner_configuration(tmp_path, monke
         logs_dir=tmp_path,
         project_path=_langgraph_project(tmp_path),
         model_name="openrouter/anthropic/claude-sonnet-4:free",
+        model_provider=["openai"],
         extra_env={"OPENROUTER_API_KEY": "token"},
     )
     environment = _environment()
@@ -487,6 +508,7 @@ async def test_langgraph_openrouter_reaches_runner_configuration(tmp_path, monke
     assert kwargs["base_url"] == "https://openrouter.ai/api/v1"
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.asyncio
 async def test_langgraph_openrouter_uses_native_fallback_key(tmp_path, monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
@@ -494,6 +516,7 @@ async def test_langgraph_openrouter_uses_native_fallback_key(tmp_path, monkeypat
         logs_dir=tmp_path,
         project_path=_langgraph_project(tmp_path),
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         extra_env={"OPENAI_API_KEY": "wrong-token"},
     )
     environment = _environment()

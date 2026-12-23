@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal, override
 
-from pydantic import Field, field_validator
+from pydantic import Field
 
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
@@ -66,29 +66,6 @@ class MuseCodeOptions(InstalledAgentOptions):
         str | None,
         Cli("--base-url", fallback="MUSE_CODE_BASE_URL"),
     ] = Field(default=None, description="Muse API base URL.")
-    openrouter_sidecar: bool = Field(
-        default=False,
-        description="Run a localhost OpenRouter Responses API sidecar for openrouter/* models.",
-    )
-    openrouter_provider: list[str] | None = Field(
-        default=None,
-        description="Pin OpenRouter upstream provider slug(s) for openrouter/* models (implies openrouter_sidecar=True).",
-    )
-
-    @field_validator("openrouter_provider", mode="before")
-    @classmethod
-    def _parse_openrouter_provider(cls, value: Any) -> Any:
-        if value is None:
-            return None
-        if isinstance(value, str):
-            items = [item.strip() for item in value.split(",") if item.strip()]
-        elif isinstance(value, list) and all(isinstance(item, str) for item in value):
-            items = [item.strip() for item in value if item.strip()]
-        else:
-            raise ValueError("openrouter_provider must be a string or list of strings")
-        if not items:
-            raise ValueError("openrouter_provider must not be empty")
-        return items
 
 
 class MuseCode(BaseInstalledAgent):
@@ -135,10 +112,6 @@ class MuseCode(BaseInstalledAgent):
     _OUTPUT_FILENAME = "muse-code.jsonl"
     _STDERR_FILENAME = "muse-code.stderr.log"
     _MANIFEST = "muse-session.json"
-    _SIDECAR_SCRIPT = Path(__file__).with_name("muse_code_openrouter_sidecar.py")
-    _SIDECAR_STDERR_FILENAME = "openrouter-sidecar.stderr.log"
-    _SIDECAR_USAGE_FILENAME = "openrouter-sidecar-usage.jsonl"
-    _SIDECAR_LOCAL_TOKEN = "muse-openrouter-sidecar"
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -147,8 +120,6 @@ class MuseCode(BaseInstalledAgent):
         self._config_home = f"{runtime_dir}/config"
         self._data_home = f"{runtime_dir}/data"
         self._prompt_path = f"{runtime_dir}/prompt.txt"
-        self._sidecar_path = f"{runtime_dir}/openrouter_sidecar.py"
-        self._sidecar_ready_path = f"{runtime_dir}/openrouter-sidecar.ready"
         source = self.config_source
         config = json.loads(source.read_text()) if isinstance(source, Path) else source
         if config is not None and not isinstance(config, dict):
@@ -160,37 +131,19 @@ class MuseCode(BaseInstalledAgent):
             or self._base_config["schema_version"] != 1
         ):
             raise ValueError("Muse settings require schema_version 1")
-        if self._wants_openrouter_sidecar():
-            provider = (
-                parse_model_name(
-                    self.model_name,
-                    skip_model_parsing=self.skip_model_parsing,
-                )[0]
-                if self.model_name
-                else None
+        if self._pinned_providers and "endpoint_transport" in self._base_config:
+            raise ValueError(
+                "model_provider manages settings.endpoint_transport automatically; "
+                "remove endpoint_transport from config"
             )
-            if provider != "openrouter":
-                raise ValueError(
-                    "openrouter_sidecar and openrouter_provider are only supported "
-                    "with openrouter/* models"
-                )
-            if "endpoint_transport" in self._base_config:
-                raise ValueError(
-                    "openrouter_sidecar manages settings.endpoint_transport "
-                    "automatically; remove endpoint_transport from config"
-                )
         self._session_id: str | None = None
         # Validate transport/config conflicts before starting a sandbox.
         self._build_effective_config()
 
-    def _wants_openrouter_sidecar(self) -> bool:
-        return bool(self.options.openrouter_sidecar or self.options.openrouter_provider)
-
-    def _uses_openrouter_sidecar(self) -> bool:
-        return (
-            self._wants_openrouter_sidecar()
-            and self.model_connection.provider == "openrouter"
-        )
+    @override
+    def _openrouter_sidecar_env(self) -> dict[str, str]:
+        # Muse Code sends its own short model ID and reads limits from a catalog.
+        return {"OPENROUTER_SIDECAR_MODEL": self._model_slug() or ""}
 
     @staticmethod
     @override
@@ -354,6 +307,11 @@ class MuseCode(BaseInstalledAgent):
                 else:
                     entry.update(transport="streamable_http", url=server.url)
                 servers[server.name] = entry
+        if self._openrouter_sidecar_active:
+            config["endpoint_transport"] = {
+                "base_url": self.model_connection.candidate_base_url,
+                "auth": "bearer",
+            }
         return config
 
     def _build_run_command(self, instruction: str) -> str:
@@ -371,47 +329,21 @@ class MuseCode(BaseInstalledAgent):
             parts.append("--allow-workspace-switch")
         if model := self._model_slug():
             parts.append(f"--model {shlex.quote(model)}")
-        use_sidecar = self._uses_openrouter_sidecar()
         options = self.options.model_copy(
             update={
                 "base_url": None
-                if use_sidecar
+                if self._openrouter_sidecar_active
                 else self.model_connection.env.get("MUSE_CODE_BASE_URL")
             }
         )
         parts.extend(compile_cli_from_options(options))
         output = self.environment_logs_dir / self._OUTPUT_FILENAME
         stderr = self.environment_logs_dir / self._STDERR_FILENAME
-        muse_exec = (
+        return (
+            f"{self._PATH_EXPORT}; "
             f"printf '%s' {shlex.quote(instruction)} > {self._prompt_path} && "
             f"{' '.join(parts)} 2> >(tee -a {shlex.quote(str(stderr))} >&2) "
             f"< /dev/null | tee -a {shlex.quote(str(output))}"
-        )
-        if not use_sidecar:
-            return f"{self._PATH_EXPORT}; {muse_exec}"
-        sidecar_stderr = shlex.quote(
-            str(self.environment_logs_dir / self._SIDECAR_STDERR_FILENAME)
-        )
-        ready = shlex.quote(self._sidecar_ready_path)
-        sidecar = shlex.quote(self._sidecar_path)
-        return (
-            f"{self._PATH_EXPORT}; "
-            f"rm -f {ready}; "
-            f"python3 {sidecar} >/dev/null 2>> {sidecar_stderr} < /dev/null & "
-            f"SIDECAR_PID=$!; "
-            'trap \'kill "$SIDECAR_PID" 2>/dev/null || true; wait "$SIDECAR_PID" 2>/dev/null || true\' EXIT; '
-            "for _ in $(seq 1 200); do "
-            f"[ -s {ready} ] && break; "
-            'if ! kill -0 "$SIDECAR_PID" 2>/dev/null; then '
-            f"echo 'OpenRouter sidecar exited before becoming ready' >&2; "
-            f"cat {sidecar_stderr} >&2; exit 1; "
-            f"fi; "
-            f"sleep 0.05; "
-            f"done; "
-            f"if [ ! -s {ready} ]; then "
-            f"echo 'Timed out waiting for OpenRouter sidecar' >&2; exit 1; "
-            f"fi; "
-            f"{muse_exec}"
         )
 
     async def _session_positions(self, environment: BaseEnvironment) -> dict[str, int]:
@@ -437,7 +369,7 @@ class MuseCode(BaseInstalledAgent):
         return data
 
     async def _sidecar_usage_line_count(self, environment: BaseEnvironment) -> int:
-        usage_path = self.environment_logs_dir / self._SIDECAR_USAGE_FILENAME
+        usage_path = self.environment_logs_dir / self._OPENROUTER_USAGE_FILENAME
         result = await self.exec_as_agent(
             environment,
             command=f"test -f {shlex.quote(str(usage_path))} && wc -l < {shlex.quote(str(usage_path))} || echo 0",
@@ -457,34 +389,12 @@ class MuseCode(BaseInstalledAgent):
             raise ValueError(
                 "META_API_KEY is required. Set it on the host or pass it with --ae META_API_KEY=..."
             )
-        use_sidecar = self._uses_openrouter_sidecar()
         env = {
-            "META_API_KEY": self._SIDECAR_LOCAL_TOKEN if use_sidecar else api_key,
+            "META_API_KEY": api_key,
             "MUSE_NO_AUTO_UPDATE": "1",
             "XDG_CONFIG_HOME": self._config_home,
             "XDG_DATA_HOME": self._data_home,
         }
-        if use_sidecar:
-            env.update(
-                {
-                    "OPENROUTER_API_KEY": api_key,
-                    "MUSE_OPENROUTER_MODEL": self._model_slug() or "",
-                    "MUSE_OPENROUTER_UPSTREAM_BASE_URL": (
-                        self.model_connection.candidate_base_url
-                        or "https://openrouter.ai/api/v1"
-                    ),
-                    "MUSE_OPENROUTER_LOCAL_TOKEN": self._SIDECAR_LOCAL_TOKEN,
-                    "MUSE_OPENROUTER_SETTINGS_PATH": f"{self._config_home}/muse/settings.json",
-                    "MUSE_OPENROUTER_READY_PATH": self._sidecar_ready_path,
-                    "MUSE_OPENROUTER_USAGE_LOG": str(
-                        self.environment_logs_dir / self._SIDECAR_USAGE_FILENAME
-                    ),
-                }
-            )
-            if self.options.openrouter_provider:
-                env["MUSE_OPENROUTER_PROVIDER_ONLY"] = json.dumps(
-                    self.options.openrouter_provider
-                )
         sessions = self.environment_logs_dir / "sessions"
         setup = (
             f"mkdir -p {self._config_home}/muse {self._data_home}/muse {sessions} && "
@@ -502,10 +412,6 @@ class MuseCode(BaseInstalledAgent):
             remote_path=f"{self._config_home}/muse/settings.json",
             filename="settings.json",
         )
-        if use_sidecar:
-            await self._upload_agent_owned_file(
-                environment, self._SIDECAR_SCRIPT, self._sidecar_path
-            )
         if self._load:
             self._session_id = await self._seed_load_trajectory(environment)
         elif self._resume:
@@ -525,7 +431,7 @@ class MuseCode(BaseInstalledAgent):
             "usage_start": usage_start,
             "copied_until": usage_start if self._load or self._resume else {},
         }
-        if use_sidecar:
+        if self._openrouter_sidecar_active:
             manifest["sidecar_usage_start"] = await self._sidecar_usage_line_count(
                 environment
             )
@@ -687,7 +593,7 @@ class MuseCode(BaseInstalledAgent):
         context.cost_usd = totals.total_cost_usd
 
     def _sidecar_cost_usd(self, after: int = 0) -> float | None:
-        usage_path = self.logs_dir / self._SIDECAR_USAGE_FILENAME
+        usage_path = self.logs_dir / self._OPENROUTER_USAGE_FILENAME
         if not usage_path.is_file():
             return None
         lines = usage_path.read_text(encoding="utf-8").splitlines()[after:]

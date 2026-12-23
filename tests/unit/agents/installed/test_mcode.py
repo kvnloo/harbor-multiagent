@@ -36,6 +36,7 @@ def test_common_format_overrides_native_option_without_renaming_it(tmp_path):
     config = AgentConfig(
         name="mcode",
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         model_api_format="openai_chat_completions",
         kwargs={"api_format": "anthropic-messages"},
         env={"OPENROUTER_API_KEY": "example-key"},

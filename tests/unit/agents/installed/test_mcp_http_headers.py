@@ -98,6 +98,7 @@ def test_missing_header_variable_names_server_and_header(temp_dir, monkeypatch):
         _ = agent.mcp_header_env
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_cls", AGENTS)
 @pytest.mark.asyncio
 async def test_external_model_auth_preserves_mcp_headers(
@@ -107,6 +108,7 @@ async def test_external_model_auth_preserves_mcp_headers(
         agent = agent_cls(
             logs_dir=temp_dir,
             model_name="openrouter/team/model",
+            model_provider=["openai"],
             base_url="https://gateway.example/v1",
             model_api_key_name="SELECTED_KEY",
             mcp_servers=[_server()],

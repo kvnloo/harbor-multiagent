@@ -37,6 +37,7 @@ from harbor.trial.single_step import SingleStepTrial
 from harbor.models.trial.config import AgentConfig as TrialAgentConfig
 from harbor.models.trial.config import EnvironmentConfig as TrialEnvironmentConfig
 from harbor.models.trial.config import VerifierConfig as TrialVerifierConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 def _make_task_dir(
@@ -908,6 +909,7 @@ class TestTrialNetworkPlan:
         trial.agent = AgentFactory.get_agent_class(AgentName(name))(
             logs_dir=tmp_path,
             model_name=model,
+            model_provider=openrouter_pin(model),
             base_url="https://selected.example/v1" if explicit else None,
             model_api_key_name=None if native_copilot else "TEST_KEY",
             extra_env={"COPILOT_GITHUB_TOKEN": "test-token"}

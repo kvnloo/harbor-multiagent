@@ -10,6 +10,7 @@ from harbor.agents.factory import AgentFactory
 from harbor.agents.installed.hermes import Hermes
 from harbor.models.agent.context import AgentContext
 from harbor.models.agent.name import AgentName
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 def test_agent_metadata():
@@ -90,11 +91,16 @@ class TestHermesRunCommands:
         assert "--provider openai-api" in run_call.kwargs["command"]
         assert run_call.kwargs["env"]["OPENAI_API_KEY"] == "openai-key"
 
+    @pytest.mark.usefixtures("without_openrouter_sidecar")
     @pytest.mark.asyncio
     async def test_explicit_openrouter(self, temp_dir, monkeypatch):
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
         monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
-        agent = Hermes(logs_dir=temp_dir, model_name="openrouter/meta/llama-3.1-70b")
+        agent = Hermes(
+            logs_dir=temp_dir,
+            model_name="openrouter/meta/llama-3.1-70b",
+            model_provider=["openai"],
+        )
         mock_env = AsyncMock()
         mock_env.exec.return_value = AsyncMock(return_code=0, stdout="", stderr="")
         await agent.run("do something", mock_env, AsyncMock())
@@ -103,6 +109,7 @@ class TestHermesRunCommands:
         assert "--provider openrouter" in run_call.kwargs["command"]
         assert "--model meta/llama-3.1-70b" in run_call.kwargs["command"]
 
+    @pytest.mark.usefixtures("without_openrouter_sidecar")
     @pytest.mark.parametrize(
         "model,provider,destination",
         [
@@ -119,6 +126,7 @@ class TestHermesRunCommands:
         agent = Hermes(
             logs_dir=temp_dir,
             model_name=model,
+            model_provider=openrouter_pin(model),
             model_api_key_name="SELECTED_KEY",
             extra_env={destination: "competing-key", "OPENAI_API_KEY": "other-key"},
         )
@@ -137,12 +145,17 @@ class TestHermesRunCommands:
         effective = {**call.kwargs["env"], **agent.extra_env}
         assert effective[destination] == "selected-key"
 
+    @pytest.mark.usefixtures("without_openrouter_sidecar")
     async def test_openrouter_fallback_key_reaches_selected_endpoint_client(
         self, temp_dir, monkeypatch
     ):
         monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         monkeypatch.setenv("OPENAI_API_KEY", "fallback-key")
-        agent = Hermes(logs_dir=temp_dir, model_name="openrouter/openai/gpt-6")
+        agent = Hermes(
+            logs_dir=temp_dir,
+            model_name="openrouter/openai/gpt-6",
+            model_provider=["openai"],
+        )
         assert agent.model_connection.api_key_source_name == "OPENAI_API_KEY"
         assert agent.model_connection.env == {
             "OPENROUTER_API_KEY": "fallback-key",

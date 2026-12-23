@@ -7,8 +7,10 @@ import pytest
 
 from harbor.agents.installed.fx import Fx
 from harbor.agents.installed.fx_dev import FxDev
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_cls", [Fx, FxDev])
 @pytest.mark.parametrize("provider", ["openai", "openrouter", "vercel_ai_gateway"])
 async def test_fx_routes_to_the_selected_provider(agent_cls, provider, tmp_path):
@@ -23,6 +25,7 @@ async def test_fx_routes_to_the_selected_provider(agent_cls, provider, tmp_path)
     agent = agent_cls(
         logs_dir=tmp_path,
         model_name=f"{provider}/{model}",
+        model_provider=openrouter_pin(f"{provider}/{model}"),
         extra_env={key_name: "selected", "AI_GATEWAY_API_KEY": "fallback"},
     )
     access = agent.model_connection

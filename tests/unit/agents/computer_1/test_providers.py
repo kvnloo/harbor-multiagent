@@ -34,6 +34,7 @@ from harbor.agents.computer_1.runtime import (
     claude_resized_size,
     normalize_completion_action,
 )
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 def test_anthropic_scale_noop_at_default_resolution() -> None:
@@ -491,6 +492,7 @@ def test_computer1_preserves_litellm_model_names(
     agent = Computer1(
         logs_dir=tmp_path,
         model_name=requested,
+        model_provider=openrouter_pin(requested),
         provider="litellm",
         enable_images=False,
     )

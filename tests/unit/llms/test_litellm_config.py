@@ -136,6 +136,7 @@ def test_protocol_only_override_leaves_actual_host_to_litellm(
     config = AgentConfig(
         name="mini-swe-agent",
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         model_api_format=api_format,
         env={"OPENROUTER_API_KEY": "synthetic-key"},
     )

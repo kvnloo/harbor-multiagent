@@ -24,11 +24,13 @@ def test_dry_run_diagnostics_resolve_each_agent_with_runtime_precedence():
             AgentConfig(
                 name="codex",
                 model_name="openrouter/openai/gpt-6",
+                model_provider=["openai"],
                 env={"OPENAI_API_KEY": "fallback-1234"},
             ),
             AgentConfig(
                 name="grok-build",
                 model_name="openrouter/anthropic/claude-sonnet-4",
+                model_provider=["openai"],
                 model_api_format="anthropic_messages",
                 env={"OPENROUTER_API_KEY": "provider-5678"},
             ),
@@ -129,6 +131,7 @@ def test_dry_run_masks_short_keys(value, preview):
                 AgentConfig(
                     name="codex",
                     model_name="openrouter/openai/gpt-6",
+                    model_provider=["openai"],
                     env={"OPENROUTER_API_KEY": value},
                 )
             ]
@@ -146,6 +149,7 @@ def test_dry_run_preview_uses_scoped_fallback_over_ambient_provider(monkeypatch)
                 AgentConfig(
                     name="codex",
                     model_name="openrouter/openai/gpt-6",
+                    model_provider=["openai"],
                     env={"OPENAI_API_KEY": "scoped-fallback-3333"},
                 )
             ]
@@ -165,6 +169,7 @@ def test_dry_run_explicit_selector_is_not_a_fallback(monkeypatch):
                 AgentConfig(
                     name="codex",
                     model_name="openrouter/openai/gpt-6",
+                    model_provider=["openai"],
                     model_api_key_name="MY_KEY",
                 )
             ]
@@ -190,6 +195,7 @@ def test_dry_run_preview_uses_adapter_final_credential(monkeypatch):
                 AgentConfig(
                     name="codex",
                     model_name="openrouter/openai/gpt-6",
+                    model_provider=["openai"],
                     env={"OPENROUTER_API_KEY": "input-secret-1111"},
                 )
             ]
@@ -215,6 +221,7 @@ def test_dry_run_preserves_native_config_resolution():
                 AgentConfig(
                     name="codex",
                     model_name="openrouter/openai/gpt-6",
+                    model_provider=["openai"],
                     kwargs={"config": native},
                     env={"NATIVE_KEY": "native-key-9876"},
                 )
@@ -250,6 +257,7 @@ def test_precedence_shows_only_the_winner_and_masks_all_supplied_keys(monkeypatc
     config = AgentConfig(
         name="codex",
         model_name="openrouter/openai/gpt-6",
+        model_provider=["openai"],
         env={"OPENAI_API_KEY": "same-key-2222"},
     )
     details = job_agent_auth_resolution(JobConfig(agents=[config]))[0]
@@ -279,6 +287,7 @@ def test_explicit_key_selection_keeps_lower_priority_candidates_visible(monkeypa
     config = AgentConfig(
         name="codex",
         model_name="openrouter/openai/gpt-6",
+        model_provider=["openai"],
         model_api_key_name="CHOSEN_KEY",
         env={"CHOSEN_KEY": "override-2222", "OPENAI_API_KEY": "fallback-3333"},
     )
@@ -299,7 +308,13 @@ def test_explicit_key_selection_keeps_lower_priority_candidates_visible(monkeypa
 def test_default_endpoint_is_last_and_selected_when_no_url_override_exists():
     details = job_agent_auth_resolution(
         JobConfig(
-            agents=[AgentConfig(name="codex", model_name="openrouter/openai/gpt-6")]
+            agents=[
+                AgentConfig(
+                    name="codex",
+                    model_name="openrouter/openai/gpt-6",
+                    model_provider=["openai"],
+                )
+            ]
         )
     )[0]
     candidates = details["base_url_precedence"]
@@ -323,6 +338,7 @@ def test_url_precedence_marks_explicit_override_and_preserves_later_values(monke
     config = AgentConfig(
         name="codex",
         model_name="openrouter/openai/gpt-6",
+        model_provider=["openai"],
         base_url="https://override.example/v1",
         env={"OPENAI_BASE_URL": "https://user:password@scoped.example/v1"},
     )
@@ -342,6 +358,7 @@ def test_native_endpoint_configuration_is_the_selected_candidate():
     config = AgentConfig(
         name="codex",
         model_name="openrouter/openai/gpt-6",
+        model_provider=["openai"],
         kwargs={
             "config": {
                 "model_provider": "custom",

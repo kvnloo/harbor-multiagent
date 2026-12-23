@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from harbor.models.model_api_format import ApiFormatSource, ModelApiFormat
+from harbor.models.model_provider import normalize_model_provider
 from harbor.utils.env import resolve_env_vars
 
 if TYPE_CHECKING:
@@ -456,6 +457,8 @@ class ResolvedModelConnection:
     # control their active client. The agent's options schema supplies the default.
     # Such configurations can still supply an inferred_base_url for allowlisting.
     can_configure_base_url: bool = False
+    # OpenRouter upstream providers allowed to serve the model, without fallbacks.
+    model_provider: tuple[str, ...] | None = None
 
     @property
     def inference_base_url(self) -> str | None:
@@ -487,6 +490,32 @@ def uses_aws_auth(
         None,
         ModelApiFormat.BEDROCK_CONVERSE,
     }
+
+
+def is_openrouter_url(url: str | None) -> bool:
+    host = (urlsplit(url).hostname or "") if url else ""
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
+
+def _resolve_model_provider(
+    model_provider: Iterable[str] | str | None,
+    *,
+    provider: str | None,
+    base_url: str | None,
+) -> tuple[str, ...] | None:
+    """Require an upstream pin for OpenRouter and refuse one everywhere else."""
+    pinned = normalize_model_provider(model_provider)
+    if provider == "openrouter" or is_openrouter_url(base_url):
+        if pinned is None:
+            raise ValueError(
+                "OpenRouter models require explicit upstream provider pinning via "
+                "model_provider (e.g. ['google-vertex/global'] or ['openai']). "
+                "Set --model-provider or AgentConfig.model_provider."
+            )
+        return tuple(pinned)
+    if pinned is not None:
+        raise ValueError("model_provider is only supported with OpenRouter endpoints.")
+    return None
 
 
 class MissingModelCredentialError(ValueError):
@@ -589,6 +618,7 @@ def resolve_model_connection(
     base_url: str | None = None,
     model_api_key_name: str | None = None,
     model_api_format: ModelApiFormat | str | None = None,
+    model_provider: Iterable[str] | str | None = None,
     agent_name: str | None = None,
     skip_model_parsing: bool = False,
     model_api_key_from_kwargs: Any = None,
@@ -760,6 +790,10 @@ def resolve_model_connection(
         )
     )
 
+    pinned_provider = _resolve_model_provider(
+        model_provider, provider=provider, base_url=base_url
+    )
+
     custom_transport = transport is not None and (
         model_api_format is not None or not _is_litellm_provider(provider)
     )
@@ -832,6 +866,7 @@ def resolve_model_connection(
         base_url_destination_names=url_destinations,
         can_configure_base_url=supports_overriding_base_url,
         inject_default_base_url=spec.inject_default_base_url,
+        model_provider=pinned_provider,
     )
 
 
@@ -853,6 +888,17 @@ def with_api_key_destination(
         if connection.api_key is not None
         else None,
     )
+
+
+def check_bridge_model_provider(
+    connection: ResolvedModelConnection, *, agent_name: str, bridge: "BridgeKind"
+) -> None:
+    """Refuse a pin over a bridge, which launches the target without ``run()``."""
+    if connection.model_provider is not None:
+        raise ValueError(
+            f"Agent '{agent_name}' does not support OpenRouter provider pinning via "
+            f"model_provider over the {bridge.value} bridge."
+        )
 
 
 def resolve_agent_model_connection(
@@ -882,6 +928,7 @@ def resolve_agent_model_connection(
         "base_url": kwargs.pop("base_url", None),
         "model_api_key_name": kwargs.pop("model_api_key_name", None),
         "model_api_format": model_api_format,
+        "model_provider": kwargs.pop("model_provider", None),
         "kwargs": kwargs,
     }
     if bridge is not None:
@@ -890,6 +937,9 @@ def resolve_agent_model_connection(
             config.model_name,
             resolve_env,
             **options,
+        )
+        check_bridge_model_provider(
+            connection, agent_name=agent_class.name(), bridge=bridge
         )
     else:
         connection = agent_class.resolve_model_connection_for_execution(
@@ -1048,6 +1098,11 @@ def _connection_mapping(
         if connection.model_api_format is not None
         else None,
         "api_format_source": connection.api_format_source.value,
+        **(
+            {"model_provider": list(connection.model_provider)}
+            if connection.model_provider
+            else {}
+        ),
     }
 
 
@@ -1256,6 +1311,7 @@ def summarize_model_connections(trials: Iterable["TrialConfig"]) -> dict[str, An
                     config.base_url,
                     config.model_api_key_name,
                     config.model_api_format,
+                    config.model_provider,
                     config.env,
                     config.kwargs,
                     bridge,

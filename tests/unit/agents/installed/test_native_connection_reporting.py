@@ -15,6 +15,7 @@ def test_qwen_explicit_env_url_precedence_matches_factory_report(tmp_path):
     config = AgentConfig(
         name="qwen-coder",
         model_name="openrouter/team/model",
+        model_provider=["openai"],
         env={
             "OPENROUTER_API_KEY": "provider",
             "OPENAI_API_KEY": "native",

@@ -70,7 +70,7 @@ class TestRovodevCliRun:
     async def test_router_model_reaches_native_catalog(self, temp_dir, skip):
         agent = RovodevCli(
             logs_dir=temp_dir,
-            model_name="openrouter/openai/gpt-6",
+            model_name="vercel_ai_gateway/openai/gpt-6",
             skip_model_parsing=skip,
             extra_env={
                 "ROVODEV_USER_EMAIL": "user@example.com",
@@ -86,7 +86,7 @@ class TestRovodevCliRun:
         assert any("acli rovodev run --yolo" in command for command in commands)
         config = agent._upload_config_text.call_args.kwargs
         assert json.loads(config["content"])["agent"]["modelId"] == (
-            "openrouter/openai/gpt-6" if skip else "openai/gpt-6"
+            "vercel_ai_gateway/openai/gpt-6" if skip else "openai/gpt-6"
         )
         assert any(
             f"--config-file {config['remote_path']}" in command for command in commands

@@ -19,6 +19,7 @@ from harbor.agents.factory import AgentFactory
 from harbor.models.model_api_format import ModelApiFormat
 from harbor.models.agent.context import AgentContext
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 CHAT_MODELS = {
@@ -242,6 +243,7 @@ async def isolated_environment(monkeypatch, isolated_home):
         yield
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("provider", CHAT_MODELS)
 @pytest.mark.parametrize(
     "source", ["default", "flag", "OPENAI_BASE_URL", "OPENAI_API_BASE", "provider_env"]
@@ -274,6 +276,7 @@ async def test_preflight_launch_and_http_request_use_the_same_endpoint(
     config = AgentConfig(
         name="mini-swe-agent",
         model_name=model,
+        model_provider=openrouter_pin(model),
         env={
             "TEST_KEY": "test-key",
             **({input_name: supplied} if source not in {"default", "flag"} else {}),
@@ -306,6 +309,7 @@ async def test_preflight_launch_and_http_request_use_the_same_endpoint(
     agent = MiniSweAgent(
         logs_dir=tmp_path,
         model_name=model,
+        model_provider=openrouter_pin(model),
         extra_env=config.env,
         model_api_key_name="TEST_KEY",
         base_url=supplied if source == "flag" else None,
@@ -450,6 +454,7 @@ def test_mini_explicit_format_keeps_custom_config_url_override_working(api_forma
     config = AgentConfig(
         name="mini-swe-agent",
         model_name="openrouter/openai/gpt-5",
+        model_provider=["openai"],
         model_api_format=api_format,
         base_url="https://selected.example/v1",
         env={"OPENROUTER_API_KEY": "synthetic-key"},

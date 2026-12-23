@@ -19,6 +19,7 @@ from harbor.agents.installed.swe_agent import SweAgent
 from harbor.agents.terminus_2.terminus_2 import Terminus2
 from harbor.models.agent.context import AgentContext
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 @pytest.fixture(autouse=True)
@@ -440,7 +441,10 @@ def test_native_anthropic_client_joins_inferred_provider_url_correctly(
         return None
 
     access = agent_class.resolve_model_connection_config(
-        slug, resolve, model_api_format="anthropic_messages"
+        slug,
+        resolve,
+        model_api_format="anthropic_messages",
+        model_provider=openrouter_pin(slug),
     )
     observed = []
 
@@ -475,5 +479,6 @@ def test_native_anthropic_client_joins_inferred_provider_url_correctly(
         resolve,
         model_api_format="anthropic_messages",
         base_url="https://custom.example/native/v1",
+        model_provider=openrouter_pin(slug),
     )
     assert explicit.candidate_base_url == "https://custom.example/native/v1"

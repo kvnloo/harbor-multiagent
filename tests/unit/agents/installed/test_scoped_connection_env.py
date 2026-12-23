@@ -5,6 +5,7 @@ import pytest
 from harbor.agents.factory import AgentFactory
 from harbor.agents.agent_auth_resolution import resolve_agent_model_connection
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 CASES = [
     ("codex", None, "OPENAI_API_KEY", "OPENAI_BASE_URL"),
@@ -44,21 +45,25 @@ def test_scoped_destinations_match_static_runtime_and_overlay(
 ):
     if override == "url" and url_destination is None:
         pytest.skip("Adapter does not accept endpoint overrides")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "ambient-provider-key")
-    monkeypatch.setenv("OPENROUTER_BASE_URL", "https://ambient.example/v1")
+    provider = "vercel_ai_gateway" if name == "cline-cli" else "openrouter"
+    provider_key = f"{provider.upper()}_API_KEY"
+    provider_url = f"{provider.upper()}_BASE_URL"
+    monkeypatch.setenv(provider_key, "ambient-provider-key")
+    monkeypatch.setenv(provider_url, "https://ambient.example/v1")
     scoped = {
         key_destination: native_key,
         "SELECTED_KEY": "chosen-key",
         "UNRELATED": "preserve",
     }
     if scoped_provider:
-        scoped["OPENROUTER_API_KEY"] = "scoped-provider-key"
-        scoped["OPENROUTER_BASE_URL"] = "https://provider.example/v1"
+        scoped[provider_key] = "scoped-provider-key"
+        scoped[provider_url] = "https://provider.example/v1"
     if url_destination:
         scoped[url_destination] = "https://scoped.example/v1"
     config = AgentConfig(
         name=name,
-        model_name="openrouter/openai/team/model:tag",
+        model_name=f"{provider}/openai/team/model:tag",
+        model_provider=openrouter_pin(f"{provider}/openai/team/model:tag"),
         model_api_format=model_api_format,
         env=scoped,
         model_api_key_name="SELECTED_KEY" if override == "key" else None,
@@ -68,6 +73,7 @@ def test_scoped_destinations_match_static_runtime_and_overlay(
     agent = cls(
         logs_dir=tmp_path,
         model_name=config.model_name,
+        model_provider=openrouter_pin(config.model_name),
         extra_env=scoped,
         model_api_format=model_api_format,
         model_api_key_name=config.model_api_key_name,
@@ -86,7 +92,7 @@ def test_scoped_destinations_match_static_runtime_and_overlay(
     assert access.api_key_source_name == (
         "SELECTED_KEY"
         if override == "key"
-        else "OPENROUTER_API_KEY"
+        else provider_key
         if scoped_provider
         else key_destination
     )
@@ -125,6 +131,7 @@ def test_codex_bridge_selects_native_fallback_before_projecting_to_bridge_destin
     config = AgentConfig(
         name="codex",
         model_name="openrouter/team/model",
+        model_provider=["openai"],
         env=scoped,
         model_api_key_name=selector,
     )
@@ -132,6 +139,7 @@ def test_codex_bridge_selects_native_fallback_before_projecting_to_bridge_destin
     agent = cls(
         logs_dir=tmp_path,
         model_name=config.model_name,
+        model_provider=openrouter_pin(config.model_name),
         extra_env=scoped,
         model_api_key_name=selector,
     )
@@ -158,6 +166,7 @@ def test_common_selector_does_not_rewrite_inactive_grok_destinations(tmp_path):
     config = AgentConfig(
         name="grok-build",
         model_name="openrouter/team/model",
+        model_provider=["openai"],
         model_api_format="openai_chat_completions",
         model_api_key_name="SELECTED_KEY",
         env={
@@ -171,6 +180,7 @@ def test_common_selector_does_not_rewrite_inactive_grok_destinations(tmp_path):
     agent = cls(
         logs_dir=tmp_path,
         model_name=config.model_name,
+        model_provider=openrouter_pin(config.model_name),
         extra_env=config.env,
         model_api_key_name=config.model_api_key_name,
         model_api_format=config.model_api_format,

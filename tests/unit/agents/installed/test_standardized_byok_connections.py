@@ -14,6 +14,7 @@ from harbor.agents.installed.kimi_code import KimiCode
 from harbor.agents.agent_auth_resolution import resolve_agent_model_connection
 from harbor.models.agent.context import AgentContext
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 @pytest.fixture(autouse=True)
@@ -23,11 +24,11 @@ def isolated_credentials():
 
 
 @pytest.mark.parametrize(
-    "name,adapter,destination",
+    "name,adapter,provider,destination",
     [
-        ("cline-cli", ClineCli, "API_KEY"),
-        ("junie", Junie, "JUNIE_OPENROUTER_API_KEY"),
-        ("openclaw", OpenClaw, "OPENROUTER_API_KEY"),
+        ("cline-cli", ClineCli, "anthropic", "API_KEY"),
+        ("junie", Junie, "anthropic", "JUNIE_ANTHROPIC_API_KEY"),
+        ("openclaw", OpenClaw, "openrouter", "OPENROUTER_API_KEY"),
     ],
 )
 @pytest.mark.parametrize("selector", [None, "CHOSEN"])
@@ -35,6 +36,7 @@ def test_common_selector_projects_only_into_active_native_channel(
     tmp_path,
     name,
     adapter,
+    provider,
     destination,
     selector,
     monkeypatch,
@@ -42,18 +44,20 @@ def test_common_selector_projects_only_into_active_native_channel(
     monkeypatch.setenv("API_KEY", "fallback-key")
     values = {
         "CHOSEN": "chosen-key",
-        "OPENROUTER_API_KEY": "provider-key",
+        f"{provider.upper()}_API_KEY": "provider-key",
         "OPENAI_API_KEY": "unrelated-key",
     }
     config = AgentConfig(
         name=name,
-        model_name="openrouter/openai/team/model:tag",
+        model_name=f"{provider}/openai/team/model:tag",
+        model_provider=openrouter_pin(f"{provider}/openai/team/model:tag"),
         model_api_key_name=selector,
         env=values,
     )
     agent = adapter(
         logs_dir=tmp_path,
         model_name=config.model_name,
+        model_provider=openrouter_pin(config.model_name),
         model_api_key_name=selector,
         extra_env=values,
     )
@@ -71,7 +75,7 @@ def test_common_selector_projects_only_into_active_native_channel(
     elif isinstance(agent, Junie):
         assert agent._build_auth_env(agent._resolve_provider()) == {
             destination: expected,
-            "JUNIE_LLM_PROVIDER": "openrouter",
+            "JUNIE_LLM_PROVIDER": provider,
         }
         assert agent._model_arg() == "openai/team/model:tag"
     else:
@@ -91,12 +95,12 @@ def test_cline_selects_scoped_provider_before_native_fallback(
 ):
     values = {"API_KEY": native_key, "CHOSEN": "selected-key"}
     if provider_source == "ambient":
-        monkeypatch.setenv("OPENROUTER_API_KEY", "provider-key")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "provider-key")
     else:
-        values["OPENROUTER_API_KEY"] = "provider-key"
+        values["ANTHROPIC_API_KEY"] = "provider-key"
     config = AgentConfig(
         name="cline-cli",
-        model_name="openrouter/openai/team/model:tag",
+        model_name="anthropic/openai/team/model:tag",
         model_api_key_name=selector,
         env=values,
     )
@@ -341,12 +345,14 @@ def test_cline_canonical_routes_render_native_provider_and_nested_id(
     assert command.env["API_KEY"] == "key"
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 async def test_openclaw_selected_credential_reaches_launch_without_native_key_clobber(
     tmp_path,
 ):
     agent = OpenClaw(
         logs_dir=tmp_path,
         model_name="openrouter/openai/team/model:tag",
+        model_provider=["openai"],
         model_api_key_name="CHOSEN",
         extra_env={"CHOSEN": "chosen", "OPENROUTER_API_KEY": "fallback"},
     )
@@ -404,6 +410,7 @@ async def test_openclaw_subclass_native_key_names_and_auxiliary_envs_stay_suppor
     assert launch["env"] == {"CUSTOM_TOKEN": "chosen", "CUSTOM_SESSION": "session"}
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("provider", ["meta", "xai", "openrouter", "unknown"])
 @pytest.mark.parametrize(
     "model_api_format,key_env",
@@ -421,6 +428,7 @@ async def test_hermes_explicit_format_is_written_to_native_profile(
     agent = Hermes(
         logs_dir=tmp_path,
         model_name=f"{provider}/team/model:tag",
+        model_provider=openrouter_pin(f"{provider}/team/model:tag"),
         model_api_format=model_api_format,
         model_api_key_name="CHOSEN",
         base_url="https://compatible.example/v1",

@@ -82,7 +82,9 @@ def test_forced_oauth_requires_its_token():
 
 def test_external_claude_requires_key_unless_endpoint_is_supplied():
     config = AgentConfig(
-        name="claude-code", model_name="openrouter/anthropic/claude-sonnet-4"
+        name="claude-code",
+        model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
     )
     with pytest.raises(MissingModelCredentialError):
         AgentFactory.run_preflight(config)
@@ -95,6 +97,7 @@ def test_empty_scoped_key_does_not_use_ambient_fallback(monkeypatch):
     config = AgentConfig(
         name="grok-build",
         model_name="openrouter/openai/gpt-6",
+        model_provider=["openai"],
         env={"OPENROUTER_API_KEY": ""},
     )
     with pytest.raises(MissingModelCredentialError):
@@ -128,6 +131,7 @@ def test_protocol_only_preflight_warns_without_an_execution_url(
     config = AgentConfig(
         name=agent,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         model_api_format="anthropic_messages",
         env={} if skip_credentials else {"OPENROUTER_API_KEY": "synthetic-key"},
     )
@@ -149,6 +153,7 @@ def test_protocol_preflight_does_not_warn_with_a_configured_url(
     config = AgentConfig(
         name="code-puppy" if source == "default" else "mini-swe-agent",
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         model_api_format="anthropic_messages",
         env={"OPENROUTER_API_KEY": "synthetic-key"},
     )
@@ -169,6 +174,7 @@ def test_native_protocol_without_override_does_not_warn(caplog):
         AgentConfig(
             name="mini-swe-agent",
             model_name="openrouter/anthropic/claude-sonnet-4",
+            model_provider=["openai"],
             env={"OPENROUTER_API_KEY": "synthetic-key"},
         )
     )
@@ -217,7 +223,7 @@ def test_dry_run_exit_status(agent, skip, expected, monkeypatch):
     )
     args = ["run", "--dry-run", "-a", agent]
     if agent == "mini-swe-agent":
-        args.extend(["-m", "openrouter/openai/gpt-6"])
+        args.extend(["-m", "openrouter/openai/gpt-6", "--model-provider", "openai"])
     if skip:
         args.append("--skip-credential-checks")
     result = CliRunner().invoke(app, args)

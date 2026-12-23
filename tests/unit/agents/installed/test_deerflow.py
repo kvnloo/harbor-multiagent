@@ -14,6 +14,7 @@ from harbor.agents.installed.deerflow import DeerFlow, _RuntimeContext
 from harbor.environments.base import ExecResult
 from harbor.models.agent.context import AgentContext
 from harbor.models.agent.name import AgentName
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 class TestDeerFlowRegistration:
@@ -172,6 +173,7 @@ class TestDeerFlowModelMapping:
             agent = DeerFlow(
                 logs_dir=tmp_path,
                 model_name="openrouter/openai/model:tag",
+                model_provider=["openai"],
                 base_url=common_url,
                 model_api_key_name=common_key,
                 model_api_format=model_api_format,
@@ -187,6 +189,7 @@ class TestDeerFlowModelMapping:
                 model_api_key_name=common_key,
                 model_api_format=model_api_format,
                 explicit_env=scoped_env,
+                model_provider=openrouter_pin(agent.model_name),
             )
             config = agent._model_provider_config()
 
@@ -208,6 +211,7 @@ class TestDeerFlowModelMapping:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
             workdir="/testbed",
             extra_env={"OPENROUTER_API_KEY": "actual-secret"},
         )
@@ -271,7 +275,12 @@ class TestDeerFlowModelMapping:
 
 class TestDeerFlowConfig:
     def test_identity_mount_of_workdir(self, tmp_path) -> None:
-        agent = DeerFlow(logs_dir=tmp_path, model_name="openrouter/x", workdir="/repo")
+        agent = DeerFlow(
+            logs_dir=tmp_path,
+            model_name="openrouter/x",
+            model_provider=["openai"],
+            workdir="/repo",
+        )
         cfg = agent._render_config_yaml()
         assert "host_path: /repo" in cfg
         assert "container_path: /repo" in cfg
@@ -290,6 +299,7 @@ class TestDeerFlowConfig:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/x",
+            model_provider=["openai"],
             config=user_config,
             workdir="/testbed",
         )
@@ -308,7 +318,10 @@ class TestDeerFlowConfig:
 
     def test_sandbox_and_file_tools_present(self, tmp_path) -> None:
         cfg = DeerFlow(
-            logs_dir=tmp_path, model_name="openrouter/x", workdir="/testbed"
+            logs_dir=tmp_path,
+            model_name="openrouter/x",
+            model_provider=["openai"],
+            workdir="/testbed",
         )._render_config_yaml()
         assert "deerflow.sandbox.local:LocalSandboxProvider" in cfg
         assert "allow_host_bash: true" in cfg
@@ -326,7 +339,10 @@ class TestDeerFlowConfig:
         ):
             monkeypatch.delenv(key, raising=False)
         cfg = DeerFlow(
-            logs_dir=tmp_path, model_name="openrouter/x", workdir="/testbed"
+            logs_dir=tmp_path,
+            model_name="openrouter/x",
+            model_provider=["openai"],
+            workdir="/testbed",
         )._render_config_yaml()
         assert "deerflow.community.ddg_search.tools:web_search_tool" in cfg
         assert "deerflow.community.jina_ai.tools:web_fetch_tool" in cfg
@@ -336,6 +352,7 @@ class TestDeerFlowConfig:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/x",
+            model_provider=["openai"],
             workdir="/testbed",
             extra_env={"TAVILY_API_KEY": "x"},
         )
@@ -347,6 +364,7 @@ class TestDeerFlowConfig:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/x",
+            model_provider=["openai"],
             workdir="/testbed",
             extra_env={"FIRECRAWL_API_KEY": "x"},
         )
@@ -364,6 +382,7 @@ class TestDeerFlowConfig:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
         )
         agent._runtime_context = _RuntimeContext(
             workdir="/testbed",
@@ -405,6 +424,7 @@ class TestDeerFlowUserConfig:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/x",
+            model_provider=["openai"],
             config=user_cfg,
             workdir="/app",
         )
@@ -436,6 +456,7 @@ class TestDeerFlowUserConfig:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
             config=inline_config,
             workdir="/testbed",
         )
@@ -454,6 +475,7 @@ class TestDeerFlowUserConfig:
             agent = DeerFlow(
                 logs_dir=tmp_path,
                 model_name="openrouter/example/test-model",
+                model_provider=["openai"],
                 config_path=user_cfg,
                 workdir="/testbed",
             )
@@ -478,6 +500,7 @@ class TestDeerFlowUserConfig:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
             config=user_cfg,
             workdir="/testbed",
         )
@@ -505,6 +528,7 @@ class TestDeerFlowUserConfig:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
             config=user_cfg,
             workdir="/testbed",
         )
@@ -549,6 +573,7 @@ class TestDeerFlowUserConfig:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
             config=user_cfg,
             workdir="/testbed",
         )
@@ -575,6 +600,7 @@ class TestDeerFlowConfigUpload:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
         )
         environment = AsyncMock()
         environment.exec.side_effect = lambda **kwargs: ExecResult(
@@ -628,6 +654,7 @@ class TestDeerFlowConfigUpload:
         agent = DeerFlow(
             logs_dir=logs_dir,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
             config=str(config_path),
             workdir="/testbed",
         )
@@ -664,6 +691,7 @@ class TestDeerFlowRun:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
         )
         agent._runtime_context = _RuntimeContext(
             workdir="/testbed",
@@ -672,6 +700,7 @@ class TestDeerFlowRun:
         )
         return agent
 
+    @pytest.mark.usefixtures("without_openrouter_sidecar")
     @pytest.mark.asyncio
     async def test_run_command_keeps_stderr_and_selects_harbor_model(
         self, tmp_path
@@ -872,6 +901,7 @@ class TestDeerFlowFeatureToggles:
             DeerFlow(
                 logs_dir=tmp_path,
                 model_name="openrouter/x",
+                model_provider=["openai"],
                 workdir="/testbed",
             )._render_config_yaml()
         )
@@ -882,6 +912,7 @@ class TestDeerFlowFeatureToggles:
             DeerFlow(
                 logs_dir=tmp_path,
                 model_name="openrouter/x",
+                model_provider=["openai"],
                 workdir="/testbed",
                 summarize="true",
             )._render_config_yaml()
@@ -951,6 +982,7 @@ class TestDeerFlowInstallIdempotency:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
         )
         agent._runtime_context = _RuntimeContext(workdir="/testbed", uid=1001, gid=2345)
         write_config = AsyncMock()
@@ -1033,6 +1065,7 @@ class TestDeerFlowInstallation:
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/example/test-model",
+            model_provider=["openai"],
             workdir="/testbed",
         )
         agent._runtime_context = _RuntimeContext(
@@ -1061,6 +1094,7 @@ async def test_messages_generated_endpoint_serializes_once(tmp_path, base_url):
         agent = DeerFlow(
             logs_dir=tmp_path,
             model_name="openrouter/anthropic/claude-sonnet-4",
+            model_provider=["openai"],
             model_api_format="anthropic_messages",
             extra_env={"OPENROUTER_API_KEY": "fake-key"},
             **overrides,

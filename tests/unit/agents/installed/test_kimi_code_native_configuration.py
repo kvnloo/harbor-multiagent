@@ -10,6 +10,7 @@ from harbor.agents.installed.kimi_code import KimiCode
 from harbor.agents.agent_auth_resolution import resolve_agent_model_connection
 from harbor.models.agent.context import AgentContext
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 @pytest.fixture(autouse=True)
@@ -86,12 +87,14 @@ def test_kimi_messages_endpoint_uses_sdk_root_without_rewriting_custom_urls(
     config = AgentConfig(
         name="kimi-code",
         model_name=f"{provider}/team/model:tag",
+        model_provider=openrouter_pin(f"{provider}/team/model:tag"),
         env=extra_env,
         **options,
     )
     agent = KimiCode(
         logs_dir=tmp_path,
         model_name=config.model_name,
+        model_provider=openrouter_pin(config.model_name),
         extra_env=extra_env,
         **options,
     )

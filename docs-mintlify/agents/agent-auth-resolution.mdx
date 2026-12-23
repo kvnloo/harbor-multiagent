@@ -45,6 +45,7 @@ See your agent’s [auth settings](#inspecting-agent-auth-settings).
       -t hello-world/hello-world \
       --agent codex \
       --model openrouter/openai/gpt-5.6-sol \
+      --model-provider openai \
     ```
 
     <div className="run-example">
@@ -169,6 +170,7 @@ same model and provider.
       -t hello-world/hello-world \
       --agent codex \
       --model openrouter/openai/gpt-5.6-sol \
+      --model-provider openai \
     ```
 
     <div className="run-example">
@@ -283,7 +285,8 @@ Use `harbor run --dry-run` to see which variable will be chosen in order of prec
     harbor run --dry-run \
       -t hello-world/hello-world \
       -a codex \
-      -m openrouter/openai/gpt-6-sol
+      -m openrouter/openai/gpt-6-sol \
+      --model-provider openai
     ```
 
     <div className="run-example run-example-run">
@@ -313,6 +316,7 @@ Use `harbor run --dry-run` to see which variable will be chosen in order of prec
       -t hello-world/hello-world \
       -a codex \
       -m openrouter/openai/gpt-6-sol \
+      --model-provider openai \
       --ae NEW_ENV_VAR="sk-or-v1-...7890" \
       --api-key-name NEW_ENV_VAR \
       --base-url https://directly-supplied-url.fake
@@ -349,6 +353,7 @@ or API format:
 | `--base-url` | `model_base_url` | Set the inference endpoint. |
 | `--api-key-name` | `model_api_key_name` | Read the key from this environment variable. |
 | `--api-format` | `model_api_format` | Select a supported API format. |
+| `--model-provider` | `model_provider` | Pin the upstream providers of an OpenRouter model. |
 
 <Note>
 `--base-url`, `--api-key-name`, and `--api-format` can each be
@@ -358,6 +363,35 @@ specify the endpoint, credential variable, and API format explicitly.
 </Note>
 
 Base URL environment variable injection follows the same selection and routing rules as credentials.
+
+### OpenRouter provider pinning
+
+OpenRouter can serve one model from several upstream providers. Harbor requires
+`--model-provider` for `openrouter/*` models and for any base URL on `openrouter.ai`:
+
+```bash
+harbor run \
+  -t hello-world/hello-world \
+  -a claude-code \
+  -m openrouter/anthropic/claude-sonnet-5.5 \
+  --model-provider google-vertex/global
+```
+
+In a config file, `model_provider` takes a list or a comma-separated string. Requests
+set OpenRouter's `provider.only` to these slugs and disable fallbacks.
+
+Installed agents reach OpenRouter through a sidecar on `127.0.0.1` in the agent's
+environment. It adds the pin to Responses, Chat Completions, and Messages requests, and
+holds the OpenRouter key while the agent gets a temporary local token. It runs only
+while the agent runs, needs `python3` (installed during setup if missing), and logs
+token usage and cost to `openrouter-sidecar-usage.jsonl` in the agent logs. `terminus-2`,
+`computer-1`, and `dspy-rlm` add the pin to their own requests.
+
+Harbor raises an error instead of ignoring the setting when the pin is missing, when the
+endpoint is not OpenRouter, or when the agent cannot enforce it. Agents that cannot are
+`acp`, `antigravity-cli`, `antigravity-sdk`, `cline-cli`, `cortex-code`, `cursor-cli`,
+`devin`, `eve`, `fabric`, `gemini-cli`, `junie`, and `rovodev-cli`. Pinning is also not
+supported over the ACP bridge or in Windows environments.
 
 ## Advanced
 

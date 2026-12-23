@@ -27,6 +27,7 @@ from harbor.models.agent.context import AgentContext
 from harbor.models.agent.name import AgentName
 from harbor.models.task.config import MCPServerConfig
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 pytestmark = pytest.mark.unit
 
@@ -245,11 +246,19 @@ def test_empty_native_config_retains_estimates_without_injecting_defaults(
 ):
     monkeypatch.setattr(os, "environ", {})
     config = AgentConfig(
-        name="opencode-v2", model_name=model, env={key: "synthetic-key"}, kwargs=kwargs
+        name="opencode-v2",
+        model_name=model,
+        model_provider=openrouter_pin(model),
+        env={key: "synthetic-key"},
+        kwargs=kwargs,
     )
     connection = resolve_agent_model_connection(config)
     agent = OpenCodeV2(
-        logs_dir=tmp_path, model_name=model, extra_env=config.env, **kwargs
+        logs_dir=tmp_path,
+        model_name=model,
+        model_provider=openrouter_pin(model),
+        extra_env=config.env,
+        **kwargs,
     )
     assert connection.inference_base_url == connection.inferred_base_url == endpoint
     assert connection.execution_base_url is None
@@ -257,7 +266,10 @@ def test_empty_native_config_retains_estimates_without_injecting_defaults(
     assert agent.model_connection == connection
     assert (
         OpenCode(
-            logs_dir=tmp_path, model_name=model, extra_env=config.env
+            logs_dir=tmp_path,
+            model_name=model,
+            model_provider=openrouter_pin(model),
+            extra_env=config.env,
         ).model_connection.inferred_base_url
         == endpoint
     )

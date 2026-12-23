@@ -118,6 +118,37 @@ def test_schema_outputs_config_model_without_writing(
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("command", ["job", "trial"])
+def test_model_provider_flag_overrides_config(tmp_path, command):
+    source, output = tmp_path / "input.yaml", tmp_path / "output.yaml"
+    agent = {"name": "codex", "model_name": "openrouter/openai/gpt-6"}
+    source.write_text(
+        yaml.safe_dump(
+            {"agents": [agent]}
+            if command == "job"
+            else {"agent": agent, "task": {"path": "path/to/task"}}
+        )
+    )
+    _run(
+        command,
+        "init",
+        str(output),
+        "--config",
+        str(source),
+        "-p",
+        "path/to/task",
+        "--model-provider",
+        "openai,azure",
+    )
+    data = yaml.safe_load(output.read_text())
+    config = (
+        JobConfig.model_validate(data).agents[0]
+        if command == "job"
+        else TrialConfig.model_validate(data).agent
+    )
+    assert config.model_provider == ["openai", "azure"]
+
+
 def test_job_init_launch_preserves_hosted_fields(tmp_path):
     source = tmp_path / "source.yaml"
     source.write_text("organization: harbor\ncredential_mode: direct\n")

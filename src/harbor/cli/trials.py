@@ -226,6 +226,16 @@ def start(
             show_default=False,
         ),
     ] = None,
+    model_provider: Annotated[
+        str | None,
+        Option(
+            "--model-provider",
+            help="Comma-separated OpenRouter upstream provider slugs to pin, without "
+            "fallbacks. Required for OpenRouter models.",
+            rich_help_panel="Model Auth Override",
+            show_default=False,
+        ),
+    ] = None,
     skip_model_parsing: Annotated[
         bool,
         Option(
@@ -741,6 +751,8 @@ def start(
         agent_config["model_api_key_name"] = api_key_name
     if api_format is not None:
         agent_config["model_api_format"] = api_format
+    if model_provider is not None:
+        agent_config["model_provider"] = model_provider
     if skip_model_parsing:
         agent_config["skip_model_parsing"] = True
     if agent_timeout_sec is not None:

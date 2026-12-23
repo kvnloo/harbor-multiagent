@@ -119,6 +119,7 @@ class DeerFlow(BaseInstalledAgent):
     SWE-bench, ...) edit files where the verifier looks for them.
     """
 
+    _CONFIGURES_ENDPOINT = True
     _REMOTE_REPO_DIR = PurePosixPath("/installed-agent/deer-flow")
     _REMOTE_VENV_DIR = PurePosixPath("/opt/harbor-deerflow-venv")
     # Holds config.yaml + the runner; also DeerFlow's project root.

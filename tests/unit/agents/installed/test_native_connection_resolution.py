@@ -27,6 +27,7 @@ def test_agent_info_uses_runtime_provider_resolution(tmp_path) -> None:
     agent = ClaudeCode(
         logs_dir=tmp_path,
         model_name="openrouter/anthropic/claude-sonnet",
+        model_provider=["openai"],
         extra_env={
             "ANTHROPIC_API_KEY": "key",
             "CLAUDE_CODE_USE_BEDROCK": "0",

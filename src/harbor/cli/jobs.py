@@ -664,6 +664,16 @@ def build_job_config(
             show_default=False,
         ),
     ] = None,
+    model_provider: Annotated[
+        str | None,
+        Option(
+            "--model-provider",
+            help="Comma-separated OpenRouter upstream provider slugs to pin, without "
+            "fallbacks. Required for OpenRouter models.",
+            rich_help_panel="Model Auth Override",
+            show_default=False,
+        ),
+    ] = None,
     skip_model_parsing: Annotated[
         bool,
         Option(
@@ -1701,6 +1711,7 @@ def build_job_config(
         ("base_url", base_url),
         ("model_api_key_name", api_key_name),
         ("model_api_format", api_format),
+        ("model_provider", model_provider),
     ):
         if value is not None:
             for agent in config.setdefault("agents", [{}]):

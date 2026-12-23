@@ -21,6 +21,7 @@ from harbor.agents.installed.qwen_code import QwenCode
 from harbor.environments.base import ExecResult
 from harbor.models.agent.context import AgentContext
 from harbor.environments.base import BaseEnvironment
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 pytestmark = pytest.mark.usefixtures("isolated_home")
 
@@ -44,6 +45,7 @@ def environment():
     return env
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "model",
     [
@@ -55,7 +57,9 @@ async def test_claude_openrouter_run_and_acp(temp_dir, monkeypatch, model):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "unrelated-anthropic-key")
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "unrelated-bearer")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://unrelated.test")
-    agent = ClaudeCode(logs_dir=temp_dir, model_name=model)
+    agent = ClaudeCode(
+        logs_dir=temp_dir, model_name=model, model_provider=openrouter_pin(model)
+    )
     env = environment()
 
     await agent.run("task", env, AgentContext())
@@ -119,6 +123,7 @@ def test_claude_provider_key_overrides_native_fallback(temp_dir, monkeypatch):
     agent = ClaudeCode(
         logs_dir=temp_dir,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         extra_env={
             "ANTHROPIC_BASE_URL": "https://gateway.test/anthropic",
         },
@@ -220,6 +225,7 @@ async def test_claude_fallback_policy_update_preserves_unparsed_model(temp_dir):
         assert f"--fallback-model {fallback}" in agent.build_cli_flags()
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "agent_type,command_marker", [(Codex, "codex exec"), (QwenCode, "qwen --yolo")]
 )
@@ -230,7 +236,9 @@ async def test_openai_clients_route_openrouter(
     monkeypatch.setenv("OPENAI_API_KEY", "unrelated-openai-key")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://unrelated.test")
     agent = agent_type(
-        logs_dir=temp_dir, model_name="openrouter/anthropic/claude-sonnet-4:free"
+        logs_dir=temp_dir,
+        model_name="openrouter/anthropic/claude-sonnet-4:free",
+        model_provider=["openai"],
     )
     env = environment()
     uploaded = {}
@@ -298,6 +306,7 @@ async def test_google_clients_native_model_flow(temp_dir, agent_type, marker, ba
         assert agent.acp_env()["GEMINI_API_KEY"] == "google-token"
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "agent_type,error",
     [
@@ -310,7 +319,9 @@ async def test_google_clients_reject_incompatible_router_before_exec(
     temp_dir, agent_type, error
 ):
     agent = agent_type(
-        logs_dir=temp_dir, model_name="openrouter/google/gemini-3.5-flash"
+        logs_dir=temp_dir,
+        model_name="openrouter/google/gemini-3.5-flash",
+        model_provider=["openai"],
     )
     env = environment()
     with pytest.raises(ValueError, match=error):
@@ -322,6 +333,7 @@ def test_openrouter_cannot_switch_to_claude_subscription(temp_dir):
     agent = ClaudeCode(
         logs_dir=temp_dir,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         extra_env={
             "CLAUDE_FORCE_OAUTH": "1",
             "CLAUDE_CODE_OAUTH_TOKEN": "subscription-token",
@@ -331,6 +343,7 @@ def test_openrouter_cannot_switch_to_claude_subscription(temp_dir):
         agent.acp_env()
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "agent_type,key_env",
     [
@@ -345,6 +358,7 @@ async def test_openrouter_key_survives_real_scoped_environment_merge(
     agent = agent_type(
         logs_dir=temp_dir,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         extra_env={"OPENROUTER_API_KEY": "router-token"},
     )
     target = cast(
@@ -375,9 +389,12 @@ async def test_openrouter_key_survives_real_scoped_environment_merge(
         assert all(values["ANTHROPIC_API_KEY"] == "" for values in merged)
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 async def test_claude_openrouter_missing_key_fails_before_exec(temp_dir):
     agent = ClaudeCode(
-        logs_dir=temp_dir, model_name="openrouter/anthropic/claude-sonnet-4"
+        logs_dir=temp_dir,
+        model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
     )
     env = environment()
     with pytest.raises(ValueError, match="require an API key or a custom endpoint"):
@@ -385,12 +402,15 @@ async def test_claude_openrouter_missing_key_fails_before_exec(temp_dir):
     env.exec.assert_not_called()
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_type", [Codex, QwenCode])
 async def test_openrouter_without_key_launches_with_default_endpoint(
     temp_dir, agent_type
 ):
     agent = agent_type(
-        logs_dir=temp_dir, model_name="openrouter/anthropic/claude-sonnet-4"
+        logs_dir=temp_dir,
+        model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
     )
     env = environment()
     await agent.run("task", env, AgentContext())
@@ -406,6 +426,7 @@ def test_claude_openrouter_selects_provider_key_and_rejects_oauth(temp_dir, name
     agent = ClaudeCode(
         logs_dir=temp_dir,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         extra_env={"OPENROUTER_API_KEY": "router-token", name: "conflicting-token"},
     )
     if name == "CLAUDE_CODE_OAUTH_TOKEN":
@@ -430,6 +451,7 @@ def test_codex_explicit_native_provider_preserves_unselected_connection_fields(
     agent = Codex(
         logs_dir=temp_dir,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         base_url=common_url,
         config={
             "model_provider": "custom",
@@ -468,10 +490,12 @@ async def test_codex_openrouter_rejects_subscription_auth_file(temp_dir, tmp_pat
     env.exec.assert_not_called()
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 async def test_qwen_explicit_connection_kwargs_still_override(temp_dir):
     agent = QwenCode(
         logs_dir=temp_dir,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         api_key="explicit-token",
         base_url="https://gateway.test/v1",
     )

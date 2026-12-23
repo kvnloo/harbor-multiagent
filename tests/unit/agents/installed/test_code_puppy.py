@@ -177,7 +177,9 @@ def test_native_provider_uses_provider_credentials(tmp_path) -> None:
 
 def test_known_gateway_provider_uses_custom_endpoint(tmp_path) -> None:
     with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or"}, clear=True):
-        agent = _agent(tmp_path, model_name="openrouter/x-ai/grok-4")
+        agent = _agent(
+            tmp_path, model_name="openrouter/x-ai/grok-4", model_provider=["openai"]
+        )
         definition, env = agent._build_model_definition(*agent._resolve_provider())
 
     # The model id keeps its nested slash; only the provider was stripped.

@@ -25,6 +25,7 @@ from harbor.models.agent.context import AgentContext
 from harbor.models.agent.name import AgentName
 from harbor.models.bridge import BridgeKind
 from harbor.models.model_api_format import ModelApiFormat
+from harbor.models.model_provider import normalize_model_provider
 from harbor.models.task.config import MCPServerConfig
 from harbor.models.trial.paths import EnvironmentPaths
 from harbor.models.trial.result import AgentInfo, ModelInfo
@@ -154,6 +155,7 @@ class BaseAgent(ABC):
         base_url: str | None = None,
         model_api_key_name: str | None = None,
         model_api_format: ModelApiFormat | str | None = None,
+        model_provider: list[str] | str | None = None,
         skip_model_parsing: bool = False,
         load_trajectory: str | Path | None = None,
         environment_logs_dir: PurePosixPath | None = None,
@@ -175,9 +177,15 @@ class BaseAgent(ABC):
         self._model_api_format = (
             ModelApiFormat(model_api_format) if model_api_format is not None else None
         )
+        self._pinned_providers = normalize_model_provider(model_provider)
         if self.MODEL_CONNECTION is None and any(
             value is not None
-            for value in (base_url, model_api_key_name, model_api_format)
+            for value in (
+                base_url,
+                model_api_key_name,
+                model_api_format,
+                model_provider,
+            )
         ):
             raise ValueError(
                 f"Agent '{self.name()}' does not support inference connection overrides"
@@ -450,6 +458,7 @@ class BaseAgent(ABC):
                 base_url=self._base_url,
                 model_api_key_name=self._model_api_key_name,
                 model_api_format=self._model_api_format,
+                model_provider=self._pinned_providers,
                 kwargs=self._model_connection_kwargs,
             )
         else:
@@ -462,6 +471,7 @@ class BaseAgent(ABC):
                 base_url=self._base_url,
                 model_api_key_name=self._model_api_key_name,
                 model_api_format=self._model_api_format,
+                model_provider=self._pinned_providers,
                 kwargs=self._model_connection_kwargs,
             )
         return connection
@@ -500,6 +510,8 @@ class BaseAgent(ABC):
             model_name, resolve_env, **options
         )
         cls._check_base_url_override(connection, options.get("base_url"))
+        if options.get("model_provider") is not None or connection.model_provider:
+            cls.check_model_provider(connection, model_name, resolve_env, **options)
         spec = options.get("spec") or cls.MODEL_CONNECTION
         if (
             spec is None
@@ -538,6 +550,29 @@ class BaseAgent(ABC):
         )
 
     @classmethod
+    def check_model_provider(
+        cls,
+        connection: ResolvedModelConnection,
+        model_name: str | None,
+        resolve_env: Callable[..., tuple[str, str] | None],
+        **options: Any,
+    ) -> None:
+        """Refuse an OpenRouter provider pin this agent cannot enforce.
+
+        Agents that add the pin to every inference request override this.
+        """
+        raise ValueError(
+            f"Agent '{cls.name()}' does not support OpenRouter provider pinning "
+            "via model_provider."
+        )
+
+    @classmethod
+    def _check_unroutable_model(
+        cls, model_name: str | None, *, skip_model_parsing: bool
+    ) -> None:
+        """Validate the model of an agent that declares no connection support."""
+
+    @classmethod
     def resolve_model_connection_config(
         cls,
         model_name: str | None,
@@ -548,6 +583,7 @@ class BaseAgent(ABC):
         base_url: str | None = None,
         model_api_key_name: str | None = None,
         model_api_format: ModelApiFormat | str | None = None,
+        model_provider: list[str] | None = None,
         kwargs: dict[str, Any] | None = None,
         spec: ModelConnectionSpec | None = None,
         model_api_key_from_kwargs: Any = None,
@@ -564,11 +600,19 @@ class BaseAgent(ABC):
         if connection_spec is None:
             if any(
                 value is not None
-                for value in (base_url, model_api_key_name, model_api_format)
+                for value in (
+                    base_url,
+                    model_api_key_name,
+                    model_api_format,
+                    model_provider,
+                )
             ):
                 raise ValueError(
                     f"Agent '{cls.name()}' does not support inference connection overrides"
                 )
+            cls._check_unroutable_model(
+                model_name, skip_model_parsing=skip_model_parsing
+            )
             return ResolvedModelConnection()
         return resolve_model_connection(
             model_name,
@@ -580,6 +624,7 @@ class BaseAgent(ABC):
             base_url=base_url,
             model_api_key_name=model_api_key_name,
             model_api_format=model_api_format,
+            model_provider=model_provider,
             agent_name=cls.name(),
             model_api_key_from_kwargs=model_api_key_from_kwargs,
             base_url_from_kwargs=base_url_from_kwargs,

@@ -111,6 +111,9 @@ class _FakeModel:
     def _build_base_kwargs(self, logging_path: Path | None) -> dict[str, Any]:
         return {"model": self._model_name}
 
+    def _apply_provider_pin(self, request_kwargs: dict[str, Any]) -> None:
+        return None
+
     def _extract_usage_info(self, response: Any) -> UsageInfo | None:
         return None
 

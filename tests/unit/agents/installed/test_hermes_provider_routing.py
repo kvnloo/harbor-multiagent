@@ -15,6 +15,7 @@ from harbor.agents.installed.hermes import Hermes
 from harbor.environments.base import ExecResult
 from harbor.models.agent.context import AgentContext
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 @pytest.fixture(autouse=True)
@@ -26,6 +27,9 @@ async def launch(config, tmp_path):
     agent = Hermes(
         logs_dir=tmp_path,
         model_name=config.model_name,
+        model_provider=openrouter_pin(
+            config.model_name, skip=config.skip_model_parsing
+        ),
         extra_env=config.env,
         model_api_key_name=config.model_api_key_name,
         base_url=config.base_url,
@@ -39,6 +43,7 @@ async def launch(config, tmp_path):
     return agent, shlex.split(command["command"]), command["env"], calls
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("provider", ["kimi", "openrouter"])
 @pytest.mark.parametrize("source", ["default", "flag", "scoped", "ambient"])
 @pytest.mark.parametrize("selector", [False, True])
@@ -58,6 +63,7 @@ async def test_native_provider_does_not_depend_on_endpoint_source(
     config = AgentConfig(
         name="hermes",
         model_name=f"{provider}/team/model:tag",
+        model_provider=openrouter_pin(f"{provider}/team/model:tag"),
         env=env,
         model_api_key_name="SWEEP" if selector else None,
         base_url=selected_url if source == "flag" else None,
@@ -88,6 +94,7 @@ async def test_native_provider_does_not_depend_on_endpoint_source(
     assert agent.to_agent_info().model_info.name == "team/model:tag"
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("provider", ["kimi", "openrouter"])
 @pytest.mark.parametrize(
     "api_format,api_mode,key_name",
@@ -103,6 +110,7 @@ async def test_explicit_protocol_still_uses_custom_profile(
     config = AgentConfig(
         name="hermes",
         model_name=f"{provider}/team/model:tag",
+        model_provider=openrouter_pin(f"{provider}/team/model:tag"),
         model_api_format=api_format,
         base_url="https://selected.example/v1",
         model_api_key_name="SWEEP",

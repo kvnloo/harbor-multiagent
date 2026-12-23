@@ -15,6 +15,7 @@ from harbor.agents.installed import langgraph_runner
 from harbor.agents.installed.langgraph import LangGraph
 from harbor.models.agent.context import AgentContext
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 @pytest.fixture(autouse=True)
@@ -45,6 +46,7 @@ def _environment():
     )
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "nested,overrides,expected_url,expected_key",
     [
@@ -94,6 +96,7 @@ async def test_merged_model_kwargs_reach_graph_with_resolved_connection(
     config = AgentConfig(
         name="langgraph",
         model_name="openrouter/openai/gpt-4o",
+        model_provider=["openai"],
         kwargs={
             "project_path": str(project),
             "model_kwargs": {
@@ -166,6 +169,7 @@ async def test_merged_model_kwargs_reach_graph_with_resolved_connection(
     assert config.model_dump() == before
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("separator", ["/"])
 @pytest.mark.parametrize(
     "provider,key_env,transport,destination,base_url",
@@ -207,6 +211,9 @@ async def test_provider_protocol_reaches_native_runner(
         logs_dir=tmp_path,
         project_path=project,
         model_name=f"{provider}{separator}publisher/team/model:free",
+        model_provider=openrouter_pin(
+            f"{provider}{separator}publisher/team/model:free"
+        ),
         model_api_key_name=key_env,
         extra_env={key_env: "provider-key", "OPENAI_API_KEY": "native-fallback"},
         model_kwargs={"api_key": "old-key", "temperature": 0.2},
@@ -229,6 +236,7 @@ async def test_provider_protocol_reaches_native_runner(
     assert "old-key" not in runtime["command"]
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("provider", ["openrouter", "vercel_ai_gateway"])
 @pytest.mark.parametrize(
     "model_api_format,transport,destination",
@@ -245,6 +253,7 @@ async def test_explicit_protocol_and_endpoint_use_same_connection(
         logs_dir=tmp_path,
         project_path=project,
         model_name=f"{provider}/publisher/team/model:tag",
+        model_provider=openrouter_pin(f"{provider}/publisher/team/model:tag"),
         base_url="https://selected.example/api",
         model_api_key_name="SELECTED_KEY",
         model_api_format=model_api_format,
