@@ -31,6 +31,7 @@ from harbor.agents.agent_auth_resolution import resolve_agent_model_connection
 from harbor.agents.factory import AgentFactory
 from harbor.models.trial.config import AgentConfig
 from harbor.models.model_api_format import ApiFormatSource, ModelApiFormat
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 @pytest.mark.parametrize(
@@ -134,6 +135,7 @@ def test_tinker_preflight_rejects_common_inference_overrides(overrides):
         AgentFactory.run_preflight(config)
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_class", [OpenHands, OpenHandsSDK])
 @pytest.mark.parametrize(
     "explicit_names",
@@ -162,7 +164,10 @@ async def test_openhands_url_precedence_matches_across_launches(
         else urls["OPENROUTER_BASE_URL"]
     )
     agent = agent_class(
-        logs_dir=tmp_path, model_name="openrouter/team/model:tag", extra_env=extra_env
+        logs_dir=tmp_path,
+        model_name="openrouter/team/model:tag",
+        model_provider=["openai"],
+        extra_env=extra_env,
     )
     environment = _environment()
     await agent.run("Solve", environment, AgentContext())
@@ -389,6 +394,7 @@ def test_code_puppy_explicit_responses_overrides_provider_default(tmp_path):
     agent = CodePuppy(
         logs_dir=tmp_path,
         model_name="openrouter/publisher/model:tag",
+        model_provider=["openai"],
         base_url="https://custom.example/v1",
         model_api_key_name="CUSTOM_KEY",
         model_api_format="openai_responses",
@@ -518,6 +524,7 @@ def test_deerflow_shared_native_url_wins_inferred_router_default(tmp_path):
     agent = DeerFlow(
         logs_dir=tmp_path,
         model_name="openrouter/publisher/model",
+        model_provider=["openai"],
         extra_env={
             "OPENAI_BASE_URL": "https://custom.example/v1",
             "OPENROUTER_API_KEY": "key",
@@ -743,7 +750,9 @@ def test_deerflow_default_gateway_endpoint_agrees_before_and_after_construction(
     from harbor.agents.factory import AgentFactory
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "provider-key")
-    config = AgentConfig(name="deerflow", model_name="openrouter/openai/gpt-6")
+    config = AgentConfig(
+        name="deerflow", model_name="openrouter/openai/gpt-6", model_provider=["openai"]
+    )
     resolved = resolve_agent_model_connection(config)
     agent = AgentFactory.create_agent_from_config(config, logs_dir=tmp_path)
     assert agent.model_connection == resolved
@@ -768,6 +777,7 @@ def test_terminus_explicit_protocol_reaches_client(
     config = AgentConfig(
         name="terminus-2",
         model_name=requested,
+        model_provider=openrouter_pin(requested, skip=skip_model_parsing),
         model_api_format=model_api_format,
         skip_model_parsing=skip_model_parsing,
         model_api_key_name="SELECTED_KEY",

@@ -20,6 +20,7 @@ from harbor.agents.installed.nemo_agent import NemoAgent
 from harbor.llms.litellm_config import LITELLM_BASE_URL_OVERRIDES
 from harbor.models.agent.name import AgentName
 from harbor.models.model_api_format import ModelApiFormat
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 def test_defaults_are_concrete_urls():
@@ -459,7 +460,9 @@ def test_native_fallback_defaults_match_the_selected_client(
     agent, model, api_format, endpoint
 ):
     agent_class = AgentFactory.get_agent_class(AgentName(agent))
-    connection = agent_class.resolve_model_connection_config(model, lambda *names: None)
+    connection = agent_class.resolve_model_connection_config(
+        model, lambda *names: None, model_provider=openrouter_pin(model)
+    )
     assert connection.model_api_format == api_format
     assert (
         agent_class.MODEL_CONNECTION.default_base_url(

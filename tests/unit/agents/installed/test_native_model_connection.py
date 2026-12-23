@@ -23,10 +23,12 @@ from harbor.agents.agent_auth_resolution import resolve_agent_model_connection
 from harbor.environments.base import BaseEnvironment
 from harbor.models.trial.config import AgentConfig
 from harbor.models.agent.context import AgentContext
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 pytestmark = pytest.mark.usefixtures("isolated_home")
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "agent_class,model,credentials,destination",
     [
@@ -64,7 +66,9 @@ async def test_native_launch_injects_selected_key_only_into_client_destination(
         upload_dir=AsyncMock(),
     )
     with patch.dict(os.environ, credentials, clear=True):
-        agent = agent_class(logs_dir=tmp_path, model_name=model)
+        agent = agent_class(
+            logs_dir=tmp_path, model_name=model, model_provider=openrouter_pin(model)
+        )
         await agent.run("Inspect the connection", environment, AgentContext())
     launches = [
         call.kwargs.get("env") or {} for call in environment.exec.call_args_list
@@ -189,6 +193,7 @@ async def test_grok_common_options_override_native_configuration(
     assert "--model unknown/team/model:tag" in call.kwargs["command"]
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     ("credentials", "source", "selected"),
     [
@@ -223,6 +228,7 @@ async def test_grok_messages_fallbacks_configure_only_active_client(
     agent = GrokBuild(
         logs_dir=tmp_path,
         model_name="openrouter/anthropic/claude-sonnet",
+        model_provider=["openai"],
         model_api_format="anthropic_messages",
         extra_env=credentials,
     )
@@ -272,6 +278,7 @@ def test_claude_hook_owns_credential_destination_and_default_url(
     agent = ClaudeCode(
         logs_dir=tmp_path,
         model_name=f"{provider}/team/model",
+        model_provider=openrouter_pin(f"{provider}/team/model"),
         extra_env={key: "selected"},
     )
     access = agent.model_connection
@@ -295,6 +302,7 @@ def test_claude_hook_preserves_explicit_versioned_url(tmp_path):
     agent = ClaudeCode(
         logs_dir=tmp_path,
         model_name="openrouter/team/model",
+        model_provider=["openai"],
         base_url="https://custom.example/client/v1",
         extra_env={"OPENROUTER_API_KEY": "selected"},
     )
@@ -325,6 +333,7 @@ def test_codex_openrouter_selects_provider_before_native_credentials(
         agent = Codex(
             logs_dir=tmp_path,
             model_name="openrouter/openai/gpt-6",
+            model_provider=["openai"],
             extra_env=credentials,
         )
         access = agent.model_connection
@@ -334,6 +343,7 @@ def test_codex_openrouter_selects_provider_before_native_credentials(
     assert access.candidate_base_url == "https://openrouter.ai/api/v1"
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("selected", [None, "selected-key", ""])
 @pytest.mark.asyncio
 async def test_codex_selected_key_survives_all_scoped_native_fallbacks(
@@ -351,6 +361,7 @@ async def test_codex_selected_key_survives_all_scoped_native_fallbacks(
         agent = Codex(
             logs_dir=tmp_path,
             model_name="openrouter/openai/gpt-6",
+            model_provider=["openai"],
             base_url="https://router.example/v1",
             model_api_key_name="SELECTED_KEY" if selected is not None else None,
             extra_env=credentials,
@@ -405,10 +416,14 @@ async def test_codex_selected_key_survives_all_scoped_native_fallbacks(
 def test_fx_pure_hook_resolves_selected_inference_route(
     tmp_path, agent_class, model, provider, model_id
 ):
-    config = AgentConfig(name=agent_class.name(), model_name=model)
+    config = AgentConfig(
+        name=agent_class.name(), model_name=model, model_provider=openrouter_pin(model)
+    )
     access = resolve_agent_model_connection(config)
     assert access.provider == provider
-    agent = agent_class(logs_dir=tmp_path, model_name=model)
+    agent = agent_class(
+        logs_dir=tmp_path, model_name=model, model_provider=openrouter_pin(model)
+    )
     assert agent._execution_model_name() == model_id
 
 
@@ -433,7 +448,11 @@ def test_external_route_retains_default_endpoint_without_credentials(
     tmp_path, agent_class
 ):
     with patch.dict(os.environ, {}, clear=True):
-        agent = agent_class(logs_dir=tmp_path, model_name="openrouter/openai/new-model")
+        agent = agent_class(
+            logs_dir=tmp_path,
+            model_name="openrouter/openai/new-model",
+            model_provider=["openai"],
+        )
         access = agent.model_connection
         assert access.api_key is None
         assert access.candidate_base_url == "https://openrouter.ai/api/v1"
@@ -468,7 +487,7 @@ def test_native_auth_modes_discard_only_inferred_url_variables(
         access = resolve_agent_model_connection(
             AgentConfig(
                 name=agent_class.name(),
-                model_name="openrouter/openai/new-model",
+                model_name="vercel_ai_gateway/openai/new-model",
                 env=env,
             )
         )
@@ -476,6 +495,7 @@ def test_native_auth_modes_discard_only_inferred_url_variables(
     assert access.env.get("GOOGLE_GEMINI_BASE_URL") == url
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("provider", ["openrouter", "vercel_ai_gateway", "unknown"])
 @pytest.mark.parametrize("agent_class", [Codex, ClaudeCode, QwenCode])
 @pytest.mark.asyncio
@@ -488,6 +508,7 @@ async def test_native_explicit_empty_key_reaches_custom_endpoint(
     config = AgentConfig(
         name=agent_class.name(),
         model_name=f"{provider}/team/model:tag",
+        model_provider=openrouter_pin(f"{provider}/team/model:tag"),
         base_url="https://local.example/v1",
         model_api_key_name="LOCAL_KEY",
         env={"LOCAL_KEY": ""},
@@ -501,6 +522,7 @@ async def test_native_explicit_empty_key_reaches_custom_endpoint(
         agent = agent_class(
             logs_dir=tmp_path,
             model_name=config.model_name,
+            model_provider=openrouter_pin(config.model_name),
             base_url=config.base_url,
             model_api_key_name=config.model_api_key_name,
             extra_env=config.env,
@@ -557,6 +579,7 @@ def test_fx_accepts_custom_connection_options(tmp_path, options):
     )
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("provider", ["openrouter", "vercel_ai_gateway", "openai"])
 @pytest.mark.asyncio
 async def test_claude_external_auth_matches_report_and_preserves_manual_url(
@@ -566,6 +589,7 @@ async def test_claude_external_auth_matches_report_and_preserves_manual_url(
         agent = ClaudeCode(
             logs_dir=tmp_path,
             model_name=f"{provider}/publisher/model",
+            model_provider=openrouter_pin(f"{provider}/publisher/model"),
             base_url="https://proxy.example/custom/v1",
             model_api_key_name="SELECTED_KEY",
             extra_env={
@@ -615,7 +639,11 @@ def test_claude_inferred_endpoint_and_projection_match_shared_resolver(
         {key_name: "selected", "ANTHROPIC_API_KEY": "ambient-native"},
         clear=True,
     ):
-        agent = ClaudeCode(logs_dir=tmp_path, model_name=f"{provider}/anthropic/model")
+        agent = ClaudeCode(
+            logs_dir=tmp_path,
+            model_name=f"{provider}/anthropic/model",
+            model_provider=openrouter_pin(f"{provider}/anthropic/model"),
+        )
         shared = agent._resolve_model_connection(agent.model_name)
         native = agent.model_connection
         assert shared.candidate_base_url == native.candidate_base_url == url
@@ -627,6 +655,7 @@ def test_claude_inferred_endpoint_and_projection_match_shared_resolver(
         assert agent.acp_env()["ANTHROPIC_AUTH_TOKEN"] == "selected"
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.asyncio
 async def test_codex_scoped_provider_key_reaches_run_and_acp(
     tmp_path,
@@ -635,6 +664,7 @@ async def test_codex_scoped_provider_key_reaches_run_and_acp(
         agent = Codex(
             logs_dir=tmp_path,
             model_name="openrouter/team/model",
+            model_provider=["openai"],
             extra_env={"OPENROUTER_API_KEY": "provider", "OPENAI_API_KEY": "native"},
         )
         assert agent.acp_env()["CODEX_API_KEY"] == "provider"
@@ -734,7 +764,11 @@ def test_native_claude_provider_key_clears_conflicting_bearer_token(tmp_path):
 
 def test_qwen_native_fallback_source_is_env_name(tmp_path):
     with patch.dict(os.environ, {"OPENAI_API_KEY": "fallback"}, clear=True):
-        agent = QwenCode(logs_dir=tmp_path, model_name="openrouter/team/model")
+        agent = QwenCode(
+            logs_dir=tmp_path,
+            model_name="openrouter/team/model",
+            model_provider=["openai"],
+        )
         assert agent.model_connection.api_key_source_name == "OPENAI_API_KEY"
 
 
@@ -876,6 +910,7 @@ def test_grok_format_follows_native_default_or_explicit_choice(
         agent = GrokBuild(
             logs_dir=tmp_path,
             model_name=model,
+            model_provider=openrouter_pin(model),
             extra_env={key: "selected-key"},
             model_api_format=model_api_format,
         )
@@ -1098,6 +1133,7 @@ def test_qwen_native_credential_uses_shared_precedence(
         agent = QwenCode(
             logs_dir=tmp_path,
             model_name="openrouter/openai/model",
+            model_provider=["openai"],
             api_key="native-key",
             extra_env=scoped,
             model_api_key_name=selector,

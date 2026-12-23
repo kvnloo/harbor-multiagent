@@ -14,6 +14,7 @@ import pytest
 
 from harbor.agents.installed.strands_trajectory import convert_strands_to_atif
 from harbor.models.trajectories import Trajectory
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 def _load_runner(monkeypatch: pytest.MonkeyPatch):
@@ -1260,7 +1261,11 @@ def test_harbor_model_route_reaches_strands_constructor(
 
     module, _, _ = _load_runner(monkeypatch)
     monkeypatch.setenv(key_env, "routing-token")
-    agent = Strands(logs_dir=tmp_path, model_name=requested)
+    agent = Strands(
+        logs_dir=tmp_path,
+        model_name=requested,
+        model_provider=openrouter_pin(requested),
+    )
     environment = SimpleNamespace(task_env_config=SimpleNamespace(workdir="/workspace"))
     config = agent._runner_config(environment, agent.model_connection)
     model = module._ModelBuilder(config).build()
@@ -1376,6 +1381,7 @@ def test_litellm_provider_selected_connection_reaches_client_arguments(
     agent = Strands(
         logs_dir=tmp_path,
         model_name="openrouter/publisher/model",
+        model_provider=["openai"],
         extra_env={
             "OPENROUTER_API_KEY": "selected-key",
             "OPENAI_BASE_URL": "https://selected.example/v1",
@@ -1416,6 +1422,7 @@ def test_anthropic_protocol_route_delivers_selected_or_native_key_to_active_sdk(
     agent = Strands(
         logs_dir=tmp_path,
         model_name="openrouter/anthropic/claude-sonnet-4-5",
+        model_provider=["openai"],
         model_api_format="anthropic_messages",
         extra_env={
             "OPENROUTER_API_KEY": "provider-key",

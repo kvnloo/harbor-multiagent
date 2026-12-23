@@ -476,6 +476,9 @@ class MiMo(BaseInstalledAgent):
         )
         config = self._deep_merge(copy.deepcopy(self._DEFAULT_CONFIG), config)
         config = self._deep_merge(config, self._mimo_config)
+        if self._openrouter_sidecar_active:
+            # The built-in choice for titles may not exist on the pinned provider.
+            config.setdefault("small_model", self._execution_model_name())
         if providers:
             config["provider"] = providers
         if self.options.disable_web_search:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -66,6 +66,21 @@ def litellm_model_name(
             "it selects the legacy Anthropic text API. Choose a Messages-compatible model."
         )
     return routed_model
+
+
+def pin_openrouter_provider(
+    request_kwargs: dict[str, Any], model_provider: Sequence[str]
+) -> None:
+    """Make a LiteLLM call send OpenRouter's ``provider`` field without fallbacks."""
+    pin = {"only": list(model_provider), "allow_fallbacks": False}
+    if litellm.get_llm_provider(request_kwargs["model"])[1] == "anthropic":
+        # This transport sends unknown arguments as body fields, extra_body included.
+        request_kwargs["provider"] = pin
+        return
+    request_kwargs["extra_body"] = {
+        **(request_kwargs.get("extra_body") or {}),
+        "provider": pin,
+    }
 
 
 def litellm_api_base(

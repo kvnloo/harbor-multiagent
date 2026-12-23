@@ -1070,7 +1070,10 @@ def test_endpoint_precedence_reaches_vibe_configuration(
     if scoped_native:
         scoped["VIBE_API_BASE"] = native_url
     agent = Vibe(
-        logs_dir=tmp_path, model_name="openrouter/team/model", extra_env=scoped
+        logs_dir=tmp_path,
+        model_name="openrouter/team/model",
+        model_provider=["openai"],
+        extra_env=scoped,
     )
     expected = native_url if scoped_native and not scoped_provider else provider_url
     assert agent.model_connection.candidate_base_url == expected

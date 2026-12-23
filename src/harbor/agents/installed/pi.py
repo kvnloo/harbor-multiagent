@@ -159,6 +159,7 @@ class Pi(BaseInstalledAgent):
         )
         if (
             access.user_supplied_base_url is not None
+            and access.provider != "openrouter"
             and access.model_api_format is None
             and not (options.get("kwargs") or {}).get("model_api")
         ):
@@ -313,6 +314,10 @@ class Pi(BaseInstalledAgent):
             if model_api is not None:
                 raise ValueError("model_api requires an explicitly configured base URL")
             return None
+
+        if model_api is None and access.provider == "openrouter":
+            # Keep Pi's own OpenRouter client and model catalog; move only its URL.
+            return {"providers": {"openrouter": {"baseUrl": endpoint}}}
 
         if model_api is None:
             raise ValueError("Pi custom endpoints require the model_api agent argument")
@@ -495,7 +500,8 @@ class Pi(BaseInstalledAgent):
         pi_env_prefix = ""
         if models_json is not None:
             await self._write_custom_models_json(environment, models_json)
-            provider = _CUSTOM_PROVIDER
+            if _CUSTOM_PROVIDER in models_json["providers"]:
+                provider = _CUSTOM_PROVIDER
 
         if self.mcp_servers:
             await self._write_mcp_config(environment)

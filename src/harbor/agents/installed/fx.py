@@ -654,6 +654,8 @@ class FxOptions(InstalledAgentOptions):
 class Fx(BaseInstalledAgent):
     """Vercel's fx coding agent."""
 
+    _CONFIGURES_ENDPOINT = True
+
     capabilities = AgentCapabilities(
         base_url=True, reasoning_effort=True, atif=True, skills=True, mcp_servers=True
     )

@@ -12,8 +12,10 @@ from harbor.agents.installed.openhands import OpenHands
 from harbor.agents.installed.openhands_sdk import OpenHandsSDK
 from harbor.models.agent.context import AgentContext
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_class", [OpenHands, OpenHandsSDK, NemoAgent])
 @pytest.mark.parametrize(
     "model_api_format", [None, "openai_chat_completions", "anthropic_messages"]
@@ -31,6 +33,7 @@ async def test_protocol_override_controls_model_and_preserves_endpoint(
         agent = agent_class(
             logs_dir=tmp_path,
             model_name=requested,
+            model_provider=openrouter_pin(requested, skip=skip_model_parsing),
             skip_model_parsing=skip_model_parsing,
             model_api_format=model_api_format,
             base_url=endpoint,

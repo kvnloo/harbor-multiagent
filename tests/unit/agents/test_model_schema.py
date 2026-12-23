@@ -27,6 +27,7 @@ from harbor.models.trial.config import (
     TrialConfig,
     UserAgentConfig,
 )
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 pytestmark = pytest.mark.unit
 
@@ -62,6 +63,10 @@ def _fake_agent_class(monkeypatch):
             # This fake client models a verified native-config delivery path.
             return replace(connection, resolved_base_url=connection.candidate_base_url)
 
+        @classmethod
+        def check_model_provider(cls, *args, **kwargs):
+            """This fake client enforces the pin itself."""
+
     agent_class = ContractAgent
     monkeypatch.setattr(
         AgentFactory, "get_agent_class_from_config", lambda *_: agent_class
@@ -73,7 +78,11 @@ def test_resolved_mapping_reports_provenance_and_never_key_values(monkeypatch):
     _fake_agent_class(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", "secret-provider-value")
     monkeypatch.setenv("NATIVE_KEY", "secret-native-value")
-    config = AgentConfig(name="native-client", model_name="openrouter/team/model")
+    config = AgentConfig(
+        name="native-client",
+        model_name="openrouter/team/model",
+        model_provider=["openai"],
+    )
     mapping = resolved_connection_mapping(config)
     assert mapping["api_key_source_name"] == "OPENROUTER_API_KEY"
     assert mapping["api_key_destination_name"] == "NATIVE_KEY"
@@ -145,7 +154,9 @@ def test_summary_deduplicates_models_using_same_connection_and_counts_trials(
         TrialConfig(
             task=TaskConfig(path="/tmp/task"),
             agent=AgentConfig(
-                name="native-client", model_name=f"openrouter/team/{model}"
+                name="native-client",
+                model_name=f"openrouter/team/{model}",
+                model_provider=["openai"],
             ),
         )
         for model in ("one", "one", "two")
@@ -177,6 +188,7 @@ def test_summary_distinguishes_skipped_model_parsing(monkeypatch):
             agent=AgentConfig(
                 name="native-client",
                 model_name="openrouter/team/model",
+                model_provider=openrouter_pin("openrouter/team/model", skip=skip),
                 skip_model_parsing=skip,
                 env={"OPENROUTER_API_KEY": "provider-key", "NATIVE_KEY": "native-key"},
             ),

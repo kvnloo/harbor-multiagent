@@ -18,6 +18,7 @@ from harbor.agents.installed.opencode import OpenCode
 from harbor.environments.base import ExecResult
 from harbor.models.agent.context import AgentContext
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 @pytest.fixture(autouse=True)
@@ -52,6 +53,7 @@ def test_sdk_routes_report_estimates_without_projecting_defaults(name, kwargs):
     config = AgentConfig(
         name=name,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         env={"OPENROUTER_API_KEY": "synthetic-key"},
         kwargs=kwargs,
     )
@@ -76,6 +78,7 @@ def test_sdk_routes_report_estimates_without_projecting_defaults(name, kwargs):
     )
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("source", ["default", "flag", "scoped", "ambient"])
 @pytest.mark.parametrize("agent_class", [MiniSweAgent, OpenCode])
 async def test_native_router_launch_uses_only_supplied_url(
@@ -90,6 +93,7 @@ async def test_native_router_launch_uses_only_supplied_url(
     agent = agent_class(
         logs_dir=tmp_path,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         extra_env=env,
         base_url=url if source == "flag" else None,
     )
@@ -133,6 +137,7 @@ def test_codex_gateway_default_is_still_configured(tmp_path):
     config = AgentConfig(
         name="codex",
         model_name="openrouter/openai/gpt-5",
+        model_provider=["openai"],
         env={"OPENROUTER_API_KEY": "synthetic-key"},
     )
     connection = resolve_agent_model_connection(config)
@@ -142,6 +147,7 @@ def test_codex_gateway_default_is_still_configured(tmp_path):
     agent = AgentFactory.get_agent_class_from_config(config)(
         logs_dir=tmp_path,
         model_name=config.model_name,
+        model_provider=openrouter_pin(config.model_name),
         extra_env=config.env,
     )
     assert agent._resolved_base_url() == connection.resolved_base_url
@@ -155,7 +161,7 @@ def test_codex_gateway_default_is_still_configured(tmp_path):
     [
         ("codex", "anthropic/test", "ANTHROPIC_API_KEY", None),
         ("claude-code", "openai/test", "OPENAI_API_KEY", None),
-        ("gemini-cli", "openrouter/test", "OPENROUTER_API_KEY", None),
+        ("gemini-cli", "vercel_ai_gateway/test", "AI_GATEWAY_API_KEY", None),
         ("code-puppy", "meta/Llama-4", "META_API_KEY", None),
         ("code-puppy", "meta/Llama-4", "META_API_KEY", "openai_chat_completions"),
         ("deerflow", "meta/Llama-4", "META_API_KEY", None),
@@ -169,6 +175,7 @@ def test_incompatible_default_cannot_reach_execution_or_estimates(
     config = AgentConfig(
         name=name,
         model_name=model,
+        model_provider=openrouter_pin(model),
         model_api_format=api_format,
         base_url=supplied_url,
         env={key: "synthetic-key"},
@@ -184,6 +191,7 @@ def test_incompatible_default_cannot_reach_execution_or_estimates(
     agent = AgentFactory.get_agent_class_from_config(config)(
         logs_dir=tmp_path,
         model_name=model,
+        model_provider=openrouter_pin(model),
         model_api_format=api_format,
         base_url=supplied_url,
         extra_env=config.env,
@@ -356,6 +364,7 @@ def test_native_clients_still_inject_gateway_routes(name, tmp_path):
     config = AgentConfig(
         name=name,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         env={"OPENROUTER_API_KEY": "synthetic-key"},
     )
     connection = resolve_agent_model_connection(config)
@@ -367,7 +376,10 @@ def test_native_clients_still_inject_gateway_routes(name, tmp_path):
     assert connection.execution_base_url == expected
     assert connection.inferred_base_url is None
     agent = AgentFactory.get_agent_class_from_config(config)(
-        logs_dir=tmp_path, model_name=config.model_name, extra_env=config.env
+        logs_dir=tmp_path,
+        model_name=config.model_name,
+        model_provider=openrouter_pin(config.model_name),
+        extra_env=config.env,
     )
     assert _launch_base_url(agent) == expected
 
@@ -589,15 +601,15 @@ def test_kimi_native_sdk_url_alias_is_configured_and_reported(tmp_path):
         {"skip_model_parsing": True},
         {"model_name": "unknown-provider/unknown-model"},
         {"kwargs": {"config": {"model": {"model_class": "custom.Client"}}}},
-        {"env": {"OPENROUTER_BASE_URL": ""}},
+        {"env": {"VERCEL_AI_GATEWAY_BASE_URL": ""}},
     ],
 )
 def test_opaque_or_disabled_defaults_remain_unknown(options):
     config = AgentConfig(
         **{
             "name": "mini-swe-agent",
-            "model_name": "openrouter/anthropic/claude-sonnet-4",
-            "env": {"OPENROUTER_API_KEY": "synthetic-key"},
+            "model_name": "vercel_ai_gateway/anthropic/claude-sonnet-4",
+            "env": {"VERCEL_AI_GATEWAY_API_KEY": "synthetic-key"},
             **options,
         }
     )
@@ -646,6 +658,7 @@ def test_hermes_protocol_only_config_uses_native_provider(tmp_path):
     agent = Hermes(
         logs_dir=tmp_path,
         model_name="openrouter/anthropic/claude-sonnet-4",
+        model_provider=["openai"],
         model_api_format="anthropic_messages",
         extra_env={"OPENROUTER_API_KEY": "synthetic-key"},
     )

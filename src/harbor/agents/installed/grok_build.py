@@ -449,6 +449,7 @@ class GrokBuild(BaseInstalledAgent):
         base_url=None,
         model_api_key_name=None,
         model_api_format: ModelApiFormat | str | None = None,
+        model_provider=None,
         kwargs=None,
         spec=None,
         model_api_key_from_kwargs=None,
@@ -508,6 +509,7 @@ class GrokBuild(BaseInstalledAgent):
             model_api_format=model_api_format
             if model_api_format is not None
             else native_format,
+            model_provider=model_provider,
             kwargs=kwargs,
             spec=connection_spec,
             model_api_key_from_kwargs=model_api_key_from_kwargs,

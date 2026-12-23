@@ -20,6 +20,7 @@ from harbor.models.agent.name import AgentName
 from harbor.models.bridge import BridgeConfig
 from harbor.models.environment_type import EnvironmentType
 from harbor.models.model_api_format import ModelApiFormat
+from harbor.models.model_provider import normalize_model_provider
 from harbor.models.task.config import (
     ArtifactConfig,
     MCPServerConfig,
@@ -78,6 +79,16 @@ class AgentConfig(BaseModel):
         default=None,
         description="Inference API format supported by the agent.",
     )
+    model_provider: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "OpenRouter upstream provider slugs that may serve the model, such as "
+            "['google-vertex/global']. Requests never fall back to another provider. "
+            "Required for OpenRouter models and rejected for every other endpoint. "
+            "Also accepts a comma-separated string."
+        ),
+    )
     skip_model_parsing: bool = Field(
         default=False,
         description="Pass the model string unchanged without resolving its provider.",
@@ -106,6 +117,11 @@ class AgentConfig(BaseModel):
             "resolve any non-local entries to cached directories in-place."
         ),
     )
+
+    @field_validator("model_provider", mode="before")
+    @classmethod
+    def _normalize_model_provider(cls, value: object) -> list[str] | None:
+        return normalize_model_provider(value)
 
     @field_validator("skills", mode="after")
     @classmethod

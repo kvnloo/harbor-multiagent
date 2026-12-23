@@ -177,6 +177,7 @@ class ClaudeCode(BaseInstalledAgent, ACPAgentMixin):
         base_url=None,
         model_api_key_name=None,
         model_api_format: ModelApiFormat | str | None = None,
+        model_provider=None,
         kwargs=None,
         spec=None,
         model_api_key_from_kwargs=None,
@@ -195,6 +196,7 @@ class ClaudeCode(BaseInstalledAgent, ACPAgentMixin):
             base_url=base_url,
             model_api_key_name=model_api_key_name,
             model_api_format=model_api_format,
+            model_provider=model_provider,
             kwargs=kwargs,
             spec=replace(
                 spec or cls.MODEL_CONNECTION,

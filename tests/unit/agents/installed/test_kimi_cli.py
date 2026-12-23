@@ -13,6 +13,7 @@ from harbor.agents.installed.kimi_cli import (
     _PendingToolCall,
     _WireStep,
 )
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 # Captured from real kimi-cli --wire output (simple text-only response)
 WIRE_SIMPLE = [
@@ -406,6 +407,7 @@ class TestOpenRouterProvider:
         agent = KimiCli(
             logs_dir=tmp_path,
             model_name="openrouter/moonshotai/kimi-k2.6",
+            model_provider=["openai"],
             api_key="sk-or-test",
         )
         config = json.loads(
@@ -423,14 +425,17 @@ class TestOpenRouterProvider:
         agent = KimiCli(
             logs_dir=tmp_path,
             model_name="openrouter/moonshotai/kimi-k2.6",
+            model_provider=["openai"],
         )
         assert agent._resolve_api_key("openrouter") == "sk-or-from-env"
 
+    @pytest.mark.usefixtures("without_openrouter_sidecar")
     @pytest.mark.asyncio
     async def test_run_accepts_openrouter_model(self, tmp_path: Path):
         agent = KimiCli(
             logs_dir=tmp_path,
             model_name="openrouter/moonshotai/kimi-k2.6",
+            model_provider=["openai"],
             api_key="sk-or-test",
         )
         mock_env = AsyncMock()
@@ -445,6 +450,7 @@ class TestOpenRouterProvider:
         assert "sk-or-test" not in setup_cmd
         assert exec_calls[0].kwargs["env"]["RUNTIME_KIMI_API_KEY"] == "sk-or-test"
 
+    @pytest.mark.usefixtures("without_openrouter_sidecar")
     @pytest.mark.asyncio
     async def test_run_logs_kimi_stderr(self, tmp_path: Path):
         """kimi-cli's stderr must be captured to a log file, not discarded —
@@ -455,6 +461,7 @@ class TestOpenRouterProvider:
         agent = KimiCli(
             logs_dir=tmp_path,
             model_name="openrouter/moonshotai/kimi-k2.6",
+            model_provider=["openai"],
             api_key="sk-or-test",
         )
         mock_env = AsyncMock()
@@ -477,11 +484,13 @@ class TestKimiCliEnvOverrideNeutralization:
     config wins regardless of how `environment.exec(env=...)` interacts
     with the container's secret-injection layer."""
 
+    @pytest.mark.usefixtures("without_openrouter_sidecar")
     @pytest.mark.asyncio
     async def test_run_unsets_kimi_cli_env_overrides(self, tmp_path: Path):
         agent = KimiCli(
             logs_dir=tmp_path,
             model_name="openrouter/moonshotai/kimi-k2.6",
+            model_provider=["openai"],
             api_key="sk-or-test",
         )
         mock_env = AsyncMock()
@@ -583,6 +592,7 @@ class TestModelConnectionCompatibility:
             agent = KimiCli(
                 logs_dir=tmp_path,
                 model_name="openrouter/anthropic/model:tag",
+                model_provider=["openai"],
                 model_api_format=model_api_format,
                 extra_env={"OPENROUTER_API_KEY": "router-key"},
             )
@@ -597,6 +607,7 @@ class TestModelConnectionCompatibility:
         assert access.api_key == "router-key"
         assert config["models"]["model"]["model"] == "anthropic/model:tag"
 
+    @pytest.mark.usefixtures("without_openrouter_sidecar")
     @pytest.mark.asyncio
     @pytest.mark.parametrize("provider", ["google", "gemini", "openrouter", "moonshot"])
     async def test_run_delivers_only_the_config_credential(self, tmp_path, provider):
@@ -604,6 +615,7 @@ class TestModelConnectionCompatibility:
             agent = KimiCli(
                 logs_dir=tmp_path,
                 model_name=f"{provider}/team/model:tag",
+                model_provider=openrouter_pin(f"{provider}/team/model:tag"),
                 model_api_key_name="SELECTED_KEY",
                 extra_env={
                     "SELECTED_KEY": "selected-key",
@@ -657,6 +669,7 @@ class TestModelConnectionCompatibility:
             agent = KimiCli(
                 logs_dir=tmp_path,
                 model_name="openrouter/anthropic/model:tag",
+                model_provider=["openai"],
                 model_api_format=model_api_format,
                 extra_env={"OPENROUTER_API_KEY": "router-key"},
             )

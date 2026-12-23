@@ -222,6 +222,7 @@ class Computer1Chat:
         if self._model._temperature is not None:  # noqa: SLF001
             completion_kwargs["temperature"] = self._model._temperature  # noqa: SLF001
         completion_kwargs.update(kwargs)
+        self._model._apply_provider_pin(completion_kwargs)  # noqa: SLF001
 
         # Fable/Mythos run adaptive thinking that is always on and configured
         # by effort, not a token budget; an explicit budget is rejected.
@@ -954,6 +955,23 @@ class Computer1(BaseAgent):
 
     @classmethod
     @override
+    def check_model_provider(cls, connection, model_name, resolve_env, **options):
+        # Only LiteLLM requests carry the pin; native SDK providers do not.
+        name = resolve_provider_name(
+            model_name or "",
+            "litellm"
+            if options.get("model_api_format") is not None
+            else (options.get("kwargs") or {}).get("provider"),
+            skip_model_parsing=options.get("skip_model_parsing", False),
+        )
+        if name != "litellm":
+            raise ValueError(
+                f"Agent '{cls.name()}' does not support OpenRouter provider pinning "
+                f"via model_provider with provider={name}; use provider=litellm."
+            )
+
+    @classmethod
+    @override
     def resolve_model_connection_config(
         cls, model_name, resolve_env, **connection_kwargs
     ):
@@ -1217,6 +1235,7 @@ class Computer1(BaseAgent):
                 **self._litellm_cache_kwargs(),
                 "model_api_format": self._model_api_format,
                 "skip_model_parsing": self.skip_model_parsing,
+                "model_provider": self.model_connection.model_provider,
             }
             llm_kwargs.update(
                 litellm_credential_kwargs(

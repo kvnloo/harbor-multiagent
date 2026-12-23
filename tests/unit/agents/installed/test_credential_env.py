@@ -8,8 +8,10 @@ from harbor.agents.installed.kimi_cli import KimiCli
 from harbor.agents.installed.rovodev_cli import RovodevCli
 from harbor.environments.base import ExecResult
 from harbor.models.agent.context import AgentContext
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("host_key", [None, "host-key"])
 @pytest.mark.parametrize(
     "agent_class,model,configured_key,injected_key,command,extra_env",
@@ -86,6 +88,7 @@ async def test_agent_env_credentials_reach_runtime(
     agent = agent_class(
         logs_dir=tmp_path,
         model_name=model,
+        model_provider=openrouter_pin(model),
         extra_env={**extra_env, configured_key: "trial-key"},
     )
     environment = AsyncMock()

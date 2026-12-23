@@ -10,8 +10,10 @@ import pytest
 
 from harbor.agents.installed.aider import Aider
 from harbor.models.agent.context import AgentContext
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "model,key_name",
     [
@@ -41,6 +43,7 @@ async def test_selected_base_url_reaches_litellm_request(
         agent = Aider(
             logs_dir=tmp_path,
             model_name=model,
+            model_provider=openrouter_pin(model),
             base_url=endpoint if explicit else None,
             extra_env={key_name: "offline-test-key"},
         )

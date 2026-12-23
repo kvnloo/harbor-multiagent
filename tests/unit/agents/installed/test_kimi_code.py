@@ -337,6 +337,7 @@ def test_build_runtime_config_toml_uses_api_key_env_and_support_efforts(
     agent = KimiCode(
         logs_dir=tmp_path,
         model_name="openrouter/moonshotai/kimi-k3.1-pro",
+        model_provider=["openai"],
         reasoning_effort="max",
         extra_env={
             "KIMI_MODEL_MAX_CONTEXT_SIZE": "1048576",
@@ -371,6 +372,7 @@ def test_build_runtime_config_toml_uses_api_key_env_and_support_efforts(
     }
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.asyncio
 async def test_run_with_reasoning_effort_writes_config_toml_and_unsets_model_name(
     tmp_path: Path,
@@ -380,6 +382,7 @@ async def test_run_with_reasoning_effort_writes_config_toml_and_unsets_model_nam
     agent = KimiCode(
         logs_dir=tmp_path,
         model_name="openrouter/moonshotai/kimi-k3.1-pro",
+        model_provider=["openai"],
         reasoning_effort="max",
         extra_env={"KIMI_MODEL_MAX_CONTEXT_SIZE": "1048576"},
     )

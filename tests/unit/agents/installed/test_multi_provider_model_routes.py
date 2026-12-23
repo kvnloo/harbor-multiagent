@@ -16,6 +16,7 @@ from harbor.agents.installed.kimi_cli import KimiCli
 from harbor.agents.installed.kimi_code import KimiCode
 from harbor.agents.installed.trae_agent import TraeAgent
 from harbor.models.agent.context import AgentContext
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 @pytest.fixture
@@ -25,9 +26,10 @@ def environment():
     return environment
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("model", ["openrouter/anthropic/claude:free"])
 @pytest.mark.parametrize(
-    "agent_class", [Aider, Goose, Hermes, Junie, KimiCli, KimiCode, TraeAgent]
+    "agent_class", [Aider, Goose, Hermes, KimiCli, KimiCode, TraeAgent]
 )
 async def test_openrouter_reaches_native_runtime(
     agent_class, model, tmp_path, monkeypatch, environment
@@ -38,6 +40,7 @@ async def test_openrouter_reaches_native_runtime(
     agent = agent_class(
         logs_dir=tmp_path,
         model_name=model,
+        model_provider=openrouter_pin(model),
         extra_env={"OPENROUTER_API_KEY": "selected-router-key"},
     )
     await agent.run("solve", environment, AgentContext())
@@ -59,11 +62,6 @@ async def test_openrouter_reaches_native_runtime(
         assert "--provider openrouter" in call.kwargs["command"]
         assert "--model anthropic/claude:free" in call.kwargs["command"]
         assert call.kwargs["env"]["OPENROUTER_API_KEY"] == "selected-router-key"
-    elif agent_class is Junie:
-        call = next(call for call in calls if "--task solve" in call.kwargs["command"])
-        assert "--model anthropic/claude:free" in call.kwargs["command"]
-        assert call.kwargs["env"]["JUNIE_LLM_PROVIDER"] == "openrouter"
-        assert call.kwargs["env"]["JUNIE_OPENROUTER_API_KEY"] == "selected-router-key"
     elif agent_class is KimiCli:
         call = next(
             call for call in calls if "kimi --config-file" in call.kwargs["command"]
@@ -101,6 +99,7 @@ async def test_openrouter_reaches_native_runtime(
         assert config["models"]["runtime_model"]["model"] == "anthropic/claude:free"
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "model,source",
     [
@@ -136,6 +135,7 @@ async def test_goose_projects_selected_key_into_active_client(
         agent = Goose(
             logs_dir=tmp_path,
             model_name=model,
+            model_provider=openrouter_pin(model),
             base_url="https://gateway.example/v1",
             model_api_key_name="CUSTOM_KEY" if source == "CUSTOM_KEY" else None,
             model_api_format=model_api_format,
@@ -166,24 +166,24 @@ async def test_goose_projects_selected_key_into_active_client(
     }
 
 
-@pytest.mark.parametrize("model", ["openrouter/anthropic/claude:free"])
+@pytest.mark.parametrize("model", ["anthropic/claude:free"])
 def test_cline_shared_input_and_legacy_input(model, tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "host-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "host-key")
     agent = ClineCli(
         logs_dir=tmp_path,
         model_name=model,
-        extra_env={"OPENROUTER_API_KEY": "router-key"},
+        extra_env={"ANTHROPIC_API_KEY": "router-key"},
     )
     command = agent.create_run_agent_commands("solve")[-1]
-    assert "-P openrouter" in command.command
+    assert "-P anthropic" in command.command
     assert command.env is not None
-    assert command.env["PROVIDER"] == "openrouter"
-    assert command.env["MODELID"] == "anthropic/claude:free"
+    assert command.env["PROVIDER"] == "anthropic"
+    assert command.env["MODELID"] == "claude:free"
     assert command.env["API_KEY"] == "router-key"
 
 
 @pytest.mark.parametrize(
-    "agent_class", [Aider, Goose, Hermes, Junie, KimiCli, KimiCode, TraeAgent]
+    "agent_class", [Aider, Goose, Hermes, KimiCli, KimiCode, TraeAgent]
 )
 async def test_direct_openai_preserves_model_namespace(
     agent_class, tmp_path, monkeypatch, environment
@@ -253,6 +253,7 @@ async def test_unsupported_routes_fail_before_launch(
     environment.exec.assert_not_called()
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("explicit_url", [None, "https://option.example/v1"])
 async def test_kimi_cli_explicit_and_scoped_urls_are_reported_and_delivered(
     tmp_path, environment, explicit_url
@@ -260,6 +261,7 @@ async def test_kimi_cli_explicit_and_scoped_urls_are_reported_and_delivered(
     agent = KimiCli(
         logs_dir=tmp_path,
         model_name="openrouter/anthropic/claude",
+        model_provider=["openai"],
         api_key="option-key",
         base_url=explicit_url,
         extra_env={
@@ -281,17 +283,24 @@ async def test_kimi_cli_explicit_and_scoped_urls_are_reported_and_delivered(
     )
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 async def test_kimi_cli_native_literal_is_reported_without_provider_key(
     tmp_path, environment
 ):
     resolved = KimiCli.resolve_model_connection_config(
-        "openrouter/team/model", lambda *names: None, kwargs={"api_key": "native-key"}
+        "openrouter/team/model",
+        lambda *names: None,
+        kwargs={"api_key": "native-key"},
+        model_provider=["openai"],
     )
     assert resolved.api_key == "native-key"
     assert resolved.api_key_source_name is None
     assert resolved.api_key_destination_name == "RUNTIME_KIMI_API_KEY"
     agent = KimiCli(
-        logs_dir=tmp_path, model_name="openrouter/team/model", api_key="native-key"
+        logs_dir=tmp_path,
+        model_name="openrouter/team/model",
+        model_provider=["openai"],
+        api_key="native-key",
     )
     await agent.run("solve", environment, AgentContext())
     env = environment.exec.call_args_list[0].kwargs["env"]
@@ -318,6 +327,7 @@ async def test_aider_preserves_bedrock_slug_and_aws_credentials(tmp_path, enviro
     assert "AIDER_API_KEY" not in call.kwargs["env"]
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 async def test_kimi_code_openrouter_requires_route_credentials(
     tmp_path, monkeypatch, environment
 ):
@@ -325,7 +335,11 @@ async def test_kimi_code_openrouter_requires_route_credentials(
     monkeypatch.delenv("KIMI_MODEL_API_KEY", raising=False)
     monkeypatch.setenv("KIMI_API_KEY", "unrelated-kimi-key")
     monkeypatch.setenv("OPENAI_API_KEY", "unrelated-openai-key")
-    agent = KimiCode(logs_dir=tmp_path, model_name="openrouter/anthropic/claude")
+    agent = KimiCode(
+        logs_dir=tmp_path,
+        model_name="openrouter/anthropic/claude",
+        model_provider=["openai"],
+    )
     with pytest.raises(ValueError, match="OPENROUTER_API_KEY"):
         await agent.run("solve", environment, AgentContext())
     environment.exec.assert_not_called()
@@ -342,10 +356,12 @@ async def test_aider_bedrock_can_use_ambient_aws_auth(
     assert "AIDER_API_KEY" not in call.kwargs["env"]
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 async def test_goose_openrouter_base_url_is_translated_to_host(tmp_path, environment):
     agent = Goose(
         logs_dir=tmp_path,
         model_name="openrouter/anthropic/claude",
+        model_provider=["openai"],
         extra_env={
             "OPENROUTER_API_KEY": "router-key",
             "OPENROUTER_BASE_URL": "https://router.example/api/v1/",
@@ -369,24 +385,24 @@ def test_explicit_key_alias_overrides_native_host_key(
     agent_class, tmp_path, monkeypatch
 ):
     if agent_class is Junie:
-        monkeypatch.setenv("JUNIE_OPENROUTER_API_KEY", "host-key")
+        monkeypatch.setenv("JUNIE_ANTHROPIC_API_KEY", "host-key")
         agent = Junie(
             logs_dir=tmp_path,
-            model_name="openrouter/anthropic/claude",
-            extra_env={"OPENROUTER_API_KEY": "explicit-key"},
+            model_name="anthropic/claude",
+            extra_env={"ANTHROPIC_API_KEY": "explicit-key"},
         )
         assert (
-            agent._build_auth_env("openrouter")["JUNIE_OPENROUTER_API_KEY"]
+            agent._build_auth_env("anthropic")["JUNIE_ANTHROPIC_API_KEY"]
             == "explicit-key"
         )
     else:
-        monkeypatch.setenv("OPENROUTER_API_KEY", "host-key")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "host-key")
         agent = ClineCli(
             logs_dir=tmp_path,
-            model_name="openrouter/anthropic/claude",
+            model_name="anthropic/claude",
             extra_env={"API_KEY": "explicit-key"},
         )
-        assert agent._resolve_api_key("openrouter") == "explicit-key"
+        assert agent._resolve_api_key("anthropic") == "explicit-key"
 
 
 @pytest.mark.parametrize("agent_class", [Junie, ClineCli])
@@ -441,6 +457,7 @@ async def test_explicit_provider_alias_reaches_runtime(
         assert alias not in emitted
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize(
     "model,credentials,expected",
     [
@@ -473,7 +490,12 @@ async def test_aider_leaves_authentication_validation_to_native_client(
     model, credentials, expected, tmp_path, environment
 ):
     with patch.dict(os.environ, {}, clear=True):
-        agent = Aider(logs_dir=tmp_path, model_name=model, extra_env=credentials)
+        agent = Aider(
+            logs_dir=tmp_path,
+            model_name=model,
+            model_provider=openrouter_pin(model),
+            extra_env=credentials,
+        )
         await agent.run("solve", environment, AgentContext())
     emitted = environment.exec.call_args.kwargs["env"]
     settings = emitted.pop("AIDER_API_KEY_SETTINGS", None)

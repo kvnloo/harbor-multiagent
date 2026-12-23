@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
 
+from harbor.agents.agent_auth_resolution import check_bridge_model_provider
 from harbor.agents.base import BaseAgent
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
@@ -29,6 +30,9 @@ class BaseBridge(ABC):
             raise ValueError(
                 f"Agent '{agent.name()}' does not support the '{config.kind}' bridge."
             )
+        check_bridge_model_provider(
+            agent.model_connection, agent_name=agent.name(), bridge=config.kind
+        )
         return bridge_class(config, agent)
 
     @abstractmethod

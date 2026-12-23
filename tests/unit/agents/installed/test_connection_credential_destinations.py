@@ -1,6 +1,7 @@
 """Verify credential projection into the active adapter destination."""
 
 import pytest
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 @pytest.mark.parametrize(
@@ -69,7 +70,9 @@ def test_adapter_projects_only_its_active_credential_destination(
             ((name, credentials[name]) for name in names if name in credentials), None
         )
 
-    access = agent_class.resolve_model_connection_config(slug, resolve_env)
+    access = agent_class.resolve_model_connection_config(
+        slug, resolve_env, model_provider=openrouter_pin(slug)
+    )
     selected = "provider" if "provider" in credentials.values() else "fallback"
     assert access.api_key == selected
     assert access.api_key_destination_name == destination

@@ -473,7 +473,11 @@ class TestGrokBuildConfig:
         }
 
     def test_openrouter_provider_generates_model_block(self, temp_dir):
-        agent = GrokBuild(logs_dir=temp_dir, model_name="openrouter/openai/gpt-4o-mini")
+        agent = GrokBuild(
+            logs_dir=temp_dir,
+            model_name="openrouter/openai/gpt-4o-mini",
+            model_provider=["openai"],
+        )
         config = toml.loads(agent._build_config_toml())
         block = config["model"]["openai/gpt-4o-mini"]
         assert block["base_url"] == "https://openrouter.ai/api/v1"
@@ -687,9 +691,14 @@ class TestGrokBuildConfig:
             assert "model" not in config
             assert "models" not in config
 
+    @pytest.mark.usefixtures("without_openrouter_sidecar")
     @pytest.mark.asyncio
     async def test_provider_key_wins_over_native_fallback(self, temp_dir):
-        agent = GrokBuild(logs_dir=temp_dir, model_name="openrouter/openai/gpt-4o-mini")
+        agent = GrokBuild(
+            logs_dir=temp_dir,
+            model_name="openrouter/openai/gpt-4o-mini",
+            model_provider=["openai"],
+        )
         environment = _mock_environment()
 
         with patch.dict(os.environ, {"XAI_API_KEY": "xai-unused"}, clear=True):

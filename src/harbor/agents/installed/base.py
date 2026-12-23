@@ -2,16 +2,24 @@ import functools
 import json
 import os
 import re
+import secrets
 import shlex
 import tempfile
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar, Literal, Self, override
+from urllib.parse import urlsplit
 
+from harbor.agents.agent_auth_resolution import (
+    PROVIDERS,
+    ResolvedModelConnection,
+    is_openrouter_url,
+)
 from harbor.agents.base import BaseAgent
 from harbor.agents.options import (
     InstalledAgentOptions,
@@ -22,6 +30,8 @@ from harbor.agents.options import (
 )
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
+from harbor.models.model_api_format import ModelApiFormat
+from harbor.models.task.config import TaskOS
 from harbor.models.trajectories import Trajectory
 from harbor.utils.env import (
     is_sensitive_env_key,
@@ -200,6 +210,22 @@ def with_prompt_template(fn: _F) -> _F:
     ) -> None:
         instruction = self.render_instruction(instruction)
         return await fn(self, instruction, *args, **kwargs)
+
+    return wrapper
+
+
+def _with_openrouter_sidecar(fn: _F) -> _F:
+    """Serve a pinned OpenRouter model through the sidecar while ``run()`` runs."""
+
+    @functools.wraps(fn)
+    async def wrapper(
+        self: BaseInstalledAgent,
+        instruction: str,
+        environment: BaseEnvironment,
+        context: AgentContext,
+    ) -> None:
+        async with self._openrouter_sidecar(environment):
+            return await fn(self, instruction, environment, context)
 
     return wrapper
 
@@ -652,6 +678,8 @@ class BaseInstalledAgent(BaseAgent, ABC):
                 "ENV_VARS. Move those options onto the model and leave the "
                 "constants empty."
             )
+        if "run" in cls.__dict__:
+            setattr(cls, "run", _with_openrouter_sidecar(cls.__dict__["run"]))
 
     def __init__(
         self,
@@ -737,6 +765,8 @@ class BaseInstalledAgent(BaseAgent, ABC):
         self._version = version
         self._skip_install = skip_install
         self._atif_load_trajectory: Trajectory | None = self._validate_load_trajectory()
+        self._openrouter_session_id = str(uuid.uuid4())
+        self._openrouter_sidecar_active = False
 
     @override
     def _env_sources(self) -> tuple[Mapping[str, str], ...]:
@@ -1194,6 +1224,9 @@ class BaseInstalledAgent(BaseAgent, ABC):
                 self.logger.debug("Skipping install, using the agent in the image")
             else:
                 await self.install(environment)
+            if self.model_connection.model_provider is not None:
+                # The sidecar needs it, and the run phase may have no network.
+                await self.ensure_system_dependencies(environment, ("python3",))
             await self.configure(environment)
         except RuntimeError:
             raise
@@ -1212,6 +1245,234 @@ class BaseInstalledAgent(BaseAgent, ABC):
             self._version = installed_version
         elif self._version is None:
             self._version = await self._detect_version(environment)
+
+    _OPENROUTER_SIDECAR_SCRIPT: ClassVar[Path] = Path(__file__).with_name(
+        "openrouter_sidecar.py"
+    )
+    _OPENROUTER_USAGE_FILENAME: ClassVar[str] = "openrouter-sidecar-usage.jsonl"
+    _OPENROUTER_STDERR_FILENAME: ClassVar[str] = "openrouter-sidecar.stderr.log"
+
+    # Set by agents whose configure() writes the inference endpoint, so it is
+    # written again once the sidecar's address is known.
+    _CONFIGURES_ENDPOINT: ClassVar[bool] = False
+
+    @classmethod
+    @override
+    def _check_unroutable_model(
+        cls, model_name: str | None, *, skip_model_parsing: bool
+    ) -> None:
+        if (
+            model_name
+            and cls._parse_model_name_for_connection(
+                model_name, skip_model_parsing=skip_model_parsing
+            )[0]
+            == "openrouter"
+        ):
+            raise ValueError(
+                f"Agent '{cls.name()}' does not support OpenRouter models: it cannot "
+                "pin their upstream provider."
+            )
+
+    @classmethod
+    @override
+    def check_model_provider(
+        cls,
+        connection: ResolvedModelConnection,
+        model_name: str | None,
+        resolve_env: Callable[..., tuple[str, str] | None],
+        **options: Any,
+    ) -> None:
+        """Check that this configuration can be pointed at the local sidecar."""
+        if cls.MODEL_CONNECTION is not None and set(
+            cls.MODEL_CONNECTION.supported_api_formats
+        ) == {ModelApiFormat.GOOGLE_GENERATE_CONTENT}:
+            raise ValueError(
+                f"Agent '{cls.name()}' does not support OpenRouter provider pinning "
+                "via model_provider: it only speaks the native Gemini API."
+            )
+        local_options: dict[str, Any] = {
+            **options,
+            "base_url": f"http://127.0.0.1:1{cls._openrouter_path(connection)}",
+        }
+        if connection.provider != "openrouter":
+            local_options["model_provider"] = None
+        reason = "its endpoint cannot be overridden in this configuration"
+        try:
+            local = cls.resolve_model_connection_config(
+                model_name, resolve_env, **local_options
+            )
+            if local.can_configure_base_url:
+                return
+        except ValueError as exc:
+            reason = str(exc)
+        raise ValueError(
+            f"Agent '{cls.name()}' does not support OpenRouter provider pinning via "
+            f"model_provider: {reason}"
+        )
+
+    @staticmethod
+    def _openrouter_upstream(connection: ResolvedModelConnection) -> str:
+        """The endpoint this agent would call without the sidecar."""
+        if connection.candidate_base_url:
+            return connection.candidate_base_url
+        openrouter = PROVIDERS["openrouter"]
+        api_format = connection.model_api_format or openrouter.default_api_format
+        return (api_format and openrouter.base_urls.get(api_format)) or str(
+            openrouter.base_url
+        )
+
+    @classmethod
+    def _openrouter_path(cls, connection: ResolvedModelConnection) -> str:
+        return urlsplit(cls._openrouter_upstream(connection)).path.rstrip("/")
+
+    @classmethod
+    def _openrouter_api_url(cls, connection: ResolvedModelConnection) -> str:
+        """The versioned API root the sidecar forwards to."""
+        upstream = cls._openrouter_upstream(connection)
+        if is_openrouter_url(upstream):
+            return f"https://{urlsplit(upstream).netloc}/api/v1"
+        upstream = upstream.rstrip("/")
+        return upstream if upstream.endswith("/v1") else f"{upstream}/v1"
+
+    @asynccontextmanager
+    async def _openrouter_sidecar(
+        self, environment: BaseEnvironment
+    ) -> AsyncGenerator[None, None]:
+        """Route this agent through a sidecar that enforces ``model_provider``.
+
+        Does nothing for other endpoints. The sidecar listens only while the
+        agent runs and holds the real credential; the agent gets a local token.
+        """
+        if self._openrouter_sidecar_active:
+            yield
+            return
+        if self.MODEL_CONNECTION is None:
+            self._check_unroutable_model(
+                self.model_name, skip_model_parsing=self.skip_model_parsing
+            )
+        connection = self.model_connection
+        if connection.model_provider is None:
+            yield
+            return
+        if environment.os == TaskOS.WINDOWS:
+            raise ValueError(
+                f"Agent '{self.name()}' does not support OpenRouter provider pinning "
+                "in Windows environments."
+            )
+        runtime_dir = f"/tmp/harbor-openrouter-{uuid.uuid4().hex}"
+        try:
+            # Without a credential the agent stays keyless and upstream decides.
+            token = f"sk-or-v1-{secrets.token_hex(32)}" if connection.api_key else None
+            origin = await self._start_openrouter_sidecar(
+                environment, connection, runtime_dir, token
+            )
+            with self._openrouter_connection(connection, origin, token):
+                with environment.scoped_exec_env(self.extra_env):
+                    if self._CONFIGURES_ENDPOINT:
+                        await self.configure(environment)
+                    yield
+        finally:
+            await self._stop_openrouter_sidecar(environment, runtime_dir)
+
+    async def _start_openrouter_sidecar(
+        self,
+        environment: BaseEnvironment,
+        connection: ResolvedModelConnection,
+        runtime_dir: str,
+        token: str | None,
+    ) -> str:
+        script = f"{runtime_dir}/openrouter_sidecar.py"
+        await self.exec_as_agent(environment, command=f"mkdir -m 700 {runtime_dir}")
+        await self._upload_agent_owned_file(
+            environment, self._OPENROUTER_SIDECAR_SCRIPT, script
+        )
+        env = {
+            "OPENROUTER_SIDECAR_API_KEY": connection.api_key or "",
+            "OPENROUTER_SIDECAR_LOCAL_TOKEN": token or "",
+            "OPENROUTER_SIDECAR_PROVIDER_ONLY": json.dumps(connection.model_provider),
+            "OPENROUTER_SIDECAR_UPSTREAM_BASE_URL": self._openrouter_api_url(
+                connection
+            ),
+            "OPENROUTER_SIDECAR_SESSION_ID": self._openrouter_session_id,
+            "OPENROUTER_SIDECAR_USAGE_LOG": str(
+                self.environment_logs_dir / self._OPENROUTER_USAGE_FILENAME
+            ),
+            **self._openrouter_sidecar_env(),
+        }
+        log = shlex.quote(
+            str(self.environment_logs_dir / self._OPENROUTER_STDERR_FILENAME)
+        )
+        result = await self.exec_as_agent(
+            environment,
+            command=f"python3 {script} start {runtime_dir}/pid {log}",
+            env=env,
+        )
+        origin = (result.stdout or "").strip()
+        if not re.fullmatch(r"http://127\.0\.0\.1:\d+", origin):
+            raise RuntimeError(f"OpenRouter sidecar did not start: {origin!r}")
+        return origin
+
+    def _openrouter_sidecar_env(self) -> dict[str, str]:
+        """Extra sidecar settings for agents with special catalog needs."""
+        return {}
+
+    @contextmanager
+    def _openrouter_connection(
+        self, connection: ResolvedModelConnection, origin: str, token: str | None
+    ) -> Generator[None, None, None]:
+        """Bind the agent to the sidecar's address and token."""
+        base_url = f"{origin}{self._openrouter_path(connection)}"
+        replaced = {}
+        for url in (connection.user_supplied_base_url, connection.candidate_base_url):
+            if url:
+                replaced[url] = base_url
+        if connection.api_key and token is not None:
+            replaced[connection.api_key] = token
+        saved = {
+            name: getattr(self, name)
+            for name in (
+                "_base_url",
+                "_pinned_providers",
+                "_extra_env",
+                "_resolved_env_vars",
+                "_openrouter_sidecar_active",
+            )
+        }
+        self._base_url = base_url
+        # The local address identifies OpenRouter only through the model name.
+        if connection.provider != "openrouter":
+            self._pinned_providers = None
+        self._extra_env = {k: replaced.get(v, v) for k, v in self._extra_env.items()}
+        if token is not None:
+            key_name = connection.api_key_source_name or next(
+                iter(connection.api_key_candidate_names), "OPENROUTER_API_KEY"
+            )
+            self._extra_env[key_name] = token
+        self._resolved_env_vars = {
+            k: replaced.get(v, v) for k, v in self._resolved_env_vars.items()
+        }
+        self._openrouter_sidecar_active = True
+        try:
+            yield
+        finally:
+            for name, value in saved.items():
+                setattr(self, name, value)
+
+    async def _stop_openrouter_sidecar(
+        self, environment: BaseEnvironment, runtime_dir: str
+    ) -> None:
+        try:
+            await self.exec_as_agent(
+                environment,
+                command=(
+                    f"if [ -f {runtime_dir}/pid ]; then "
+                    f"python3 {runtime_dir}/openrouter_sidecar.py stop "
+                    f"{runtime_dir}/pid; fi && rm -rf {runtime_dir}"
+                ),
+                timeout_sec=30,
+            )
+        except Exception as exc:
+            self.logger.warning(f"Could not stop the OpenRouter sidecar: {exc}")
 
     # Transient flag set by resume() around run(); command builders read it to
     # add the agent's native continue-session flag. Declare resume capability

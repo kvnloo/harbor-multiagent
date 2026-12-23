@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from harbor.models.job.config import JobConfig
 from harbor.models.trial.config import AgentConfig, TrialConfig
@@ -70,3 +71,50 @@ async def test_typed_agent_kwargs_survive_job_save_and_resume(tmp_path):
     assert config.agents[0].kwargs["plain"] == {"empty": []}
     assert config.agents[0].kwargs["enabled"] is False
     assert kwargs["custom_model"] is typed
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        ("openai", ["openai"]),
+        (" google-vertex/global , azure ", ["google-vertex/global", "azure"]),
+        ([" openai "], ["openai"]),
+    ],
+)
+def test_model_provider_normalizes_and_round_trips(value, expected):
+    config = AgentConfig(model_provider=value)
+    assert config.model_provider == expected
+    assert AgentConfig.model_validate_json(config.model_dump_json()) == config
+
+
+@pytest.mark.parametrize("value", ["", " ", "openai,", [], [""], [1], 1, {"a": "b"}])
+def test_model_provider_rejects_empty_or_malformed_pins(value):
+    with pytest.raises(ValidationError, match="model_provider"):
+        AgentConfig(model_provider=value)
+
+
+def test_trial_schema_describes_model_provider_for_every_agent_config():
+    definitions = TrialConfig.model_json_schema()["$defs"]
+    for name in ("AgentConfig", "Participant", "UserAgentConfig"):
+        assert definitions[name]["properties"]["model_provider"]["anyOf"] == [
+            {"items": {"type": "string"}, "minItems": 1, "type": "array"},
+            {"type": "null"},
+        ]
+
+
+def test_participants_inherit_model_provider():
+    config = TrialConfig.model_validate(
+        {
+            "task": {"path": "task"},
+            "participants": [
+                {
+                    "seat": "p1",
+                    "name": "codex",
+                    "model_name": "openrouter/openai/gpt-6",
+                    "model_provider": "openai,azure",
+                }
+            ],
+        }
+    )
+    assert config.participants[0].model_provider == ["openai", "azure"]

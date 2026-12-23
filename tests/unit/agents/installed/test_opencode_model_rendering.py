@@ -6,6 +6,7 @@ import shlex
 import pytest
 
 from harbor.agents.installed.opencode import OpenCode
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
 @pytest.mark.parametrize(
@@ -52,7 +53,11 @@ from harbor.agents.installed.opencode import OpenCode
 def test_native_model_rendering_and_registration(
     temp_dir, monkeypatch, requested, parsed, provider, model_id
 ):
-    agent = OpenCode(logs_dir=temp_dir, model_name=requested)
+    agent = OpenCode(
+        logs_dir=temp_dir,
+        model_name=requested,
+        model_provider=openrouter_pin(requested),
+    )
     monkeypatch.setattr(agent, "_parse_model_name", lambda name: parsed)
 
     assert agent._execution_model_name() == f"{provider}/{model_id}"

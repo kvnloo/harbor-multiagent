@@ -234,7 +234,12 @@ class Terminus2(BaseAgent):
         backend = native_options.get("llm_backend", "litellm")
         if backend != "litellm" and any(
             connection_kwargs.get(name) is not None
-            for name in ("base_url", "model_api_key_name", "model_api_format")
+            for name in (
+                "base_url",
+                "model_api_key_name",
+                "model_api_format",
+                "model_provider",
+            )
         ):
             raise ValueError(
                 "Terminus model connection overrides require llm_backend=litellm"
@@ -253,6 +258,11 @@ class Terminus2(BaseAgent):
             model_name, resolve_env, **connection_kwargs
         )
         return access
+
+    @classmethod
+    @override
+    def check_model_provider(cls, connection, model_name, resolve_env, **options):
+        """LiteLLM requests carry the pin."""
 
     def _init_llm(
         self,
@@ -474,6 +484,11 @@ class Terminus2(BaseAgent):
                         "skip_model_parsing": self.skip_model_parsing,
                     }
                     if self._model_api_format
+                    else {}
+                ),
+                **(
+                    {"model_provider": self.model_connection.model_provider}
+                    if self.model_connection.model_provider
                     else {}
                 ),
                 **litellm_credential_kwargs(

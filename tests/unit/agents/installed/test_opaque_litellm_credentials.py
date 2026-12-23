@@ -19,8 +19,10 @@ from harbor.agents.installed.base import NonZeroAgentExitCodeError
 from harbor.agents.installed.mini_swe_agent import MiniSweAgent
 from harbor.agents.installed.swe_agent import SweAgent
 from harbor.models.agent.context import AgentContext
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.parametrize("agent_class", [Aider, MiniSweAgent, SweAgent])
 @pytest.mark.parametrize(
     "model,skip,base_url",
@@ -42,6 +44,7 @@ async def test_selected_key_reaches_native_client(
     agent = agent_class(
         logs_dir=tmp_path,
         model_name=model,
+        model_provider=openrouter_pin(model, skip=skip),
         skip_model_parsing=skip,
         model_api_key_name="MY_KEY",
         base_url=base_url,

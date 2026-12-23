@@ -63,7 +63,7 @@ class TestByok:
             ("gemini/gemini-3-pro", "GEMINI_API_KEY", "JUNIE_GOOGLE_API_KEY"),
             ("xai/grok-4", "XAI_API_KEY", "JUNIE_GROK_API_KEY"),
             ("xai/grok-4", "GROK_API_KEY", "JUNIE_GROK_API_KEY"),
-            ("openrouter/m", "OPENROUTER_API_KEY", "JUNIE_OPENROUTER_API_KEY"),
+            ("anthropic/m", "ANTHROPIC_API_KEY", "JUNIE_ANTHROPIC_API_KEY"),
         ],
     )
     def test_every_provider_maps_its_host_key(

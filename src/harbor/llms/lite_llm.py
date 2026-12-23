@@ -1,5 +1,6 @@
 import hashlib
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NoReturn, override
 
@@ -33,7 +34,7 @@ from harbor.llms.base import (
     LLMResponse,
     OutputLengthExceededError,
 )
-from harbor.llms.litellm_config import litellm_model_name
+from harbor.llms.litellm_config import litellm_model_name, pin_openrouter_provider
 from harbor.llms.utils import (
     add_anthropic_caching,
     split_provider_model_name,
@@ -74,9 +75,11 @@ class LiteLLM(BaseLLM):
         use_responses_api: bool = False,
         model_api_format: ModelApiFormat | str | None = None,
         skip_model_parsing: bool = False,
+        model_provider: Sequence[str] | None = None,
         **kwargs,
     ):
         super().__init__()
+        self._model_provider = model_provider
         if model_api_format is not None:
             model_api_format = ModelApiFormat(model_api_format)
         self._model_name = model_name
@@ -352,6 +355,7 @@ class LiteLLM(BaseLLM):
                 kwargs["extra_body"] = {**kwargs["extra_body"]}
             completion_kwargs.update(kwargs)
             self._apply_api_format(completion_kwargs)
+            self._apply_provider_pin(completion_kwargs)
 
             # Add thinking parameter for Anthropic models if max_thinking_tokens is set
             if self._max_thinking_tokens is not None and (
@@ -684,6 +688,11 @@ class LiteLLM(BaseLLM):
                 name: value for name, value in extra_body.items() if name != "model"
             }
 
+    def _apply_provider_pin(self, request_kwargs: dict[str, Any]) -> None:
+        """Restrict OpenRouter to the pinned upstream providers, over any caller value."""
+        if self._model_provider:
+            pin_openrouter_provider(request_kwargs, self._model_provider)
+
     def _is_context_length_error(self, error: LiteLLMBadRequestError) -> bool:
         """Check provider error payloads for context-length overflow signals."""
 
@@ -743,6 +752,7 @@ class LiteLLM(BaseLLM):
                 responses_kwargs["temperature"] = self._temperature
             responses_kwargs.update(kwargs)
             self._apply_api_format(responses_kwargs)
+            self._apply_provider_pin(responses_kwargs)
 
             if previous_response_id is not None:
                 # Server-side state chaining: only send the new prompt

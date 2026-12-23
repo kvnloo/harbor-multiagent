@@ -2774,6 +2774,22 @@
             ],
             "description": "Inference API format supported by the agent."
           },
+          "model_provider": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider",
+            "description": "OpenRouter upstream provider slugs that may serve the model, such as ['google-vertex/global']. Requests never fall back to another provider. Required for OpenRouter models and rejected for every other endpoint. Also accepts a comma-separated string."
+          },
           "skip_model_parsing": {
             "type": "boolean",
             "title": "Skip Model Parsing",
@@ -7041,6 +7057,22 @@
               }
             ],
             "description": "Inference API format supported by the agent."
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider",
+            "description": "OpenRouter upstream provider slugs that may serve the model, such as ['google-vertex/global']. Requests never fall back to another provider. Required for OpenRouter models and rejected for every other endpoint. Also accepts a comma-separated string."
           },
           "skip_model_parsing": {
             "type": "boolean",

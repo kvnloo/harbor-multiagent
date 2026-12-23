@@ -38,8 +38,18 @@ def agent_config_kwargs(
             "model_api_key_name is a common configuration field, not an agent kwarg; "
             "use --api-key-name or AgentConfig.model_api_key_name"
         )
+    if "model_provider" in config.kwargs:
+        raise ValueError(
+            "model_provider is a common configuration field, not an agent kwarg; "
+            "use --model-provider or AgentConfig.model_provider"
+        )
     agent_kwargs = {**config.kwargs, **(kwargs or {})}
-    for name in ("base_url", "model_api_key_name", "model_api_format"):
+    for name in (
+        "base_url",
+        "model_api_key_name",
+        "model_api_format",
+        "model_provider",
+    ):
         value = getattr(config, name)
         if value is not None:
             agent_kwargs[name] = value
@@ -174,7 +184,7 @@ class AgentFactory:
         """Run preflight checks for the given agent config."""
         agent_class = cls.get_agent_class_from_config(config)
         agent_kwargs = agent_config_kwargs(config)
-        for name in ("model_api_key_name", "model_api_format"):
+        for name in ("model_api_key_name", "model_api_format", "model_provider"):
             agent_kwargs.pop(name, None)
         agent_class.preflight(
             kwargs=agent_kwargs,

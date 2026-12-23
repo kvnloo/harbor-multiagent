@@ -5,6 +5,7 @@ import pytest
 from harbor.agents.factory import AgentFactory
 from harbor.agents.agent_auth_resolution import MissingModelCredentialError
 from harbor.models.trial.config import AgentConfig
+from tests.unit.agents.openrouter_pin import openrouter_pin
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("isolated_home")]
 
@@ -104,6 +105,7 @@ def test_registered_agent_credential_contract(agent):
     config = AgentConfig(
         name=agent,
         model_name=model,
+        model_provider=openrouter_pin(model),
         kwargs={"fabric_adapter_id": "acme.test"} if agent == "fabric" else {},
     )
     if credentials is None:
@@ -154,7 +156,9 @@ SDK_AGENTS = [
     ],
 )
 def test_sdk_public_endpoint_and_keyless_custom_endpoint(agent, model, key):
-    config = AgentConfig(name=agent, model_name=model)
+    config = AgentConfig(
+        name=agent, model_name=model, model_provider=openrouter_pin(model)
+    )
     with pytest.raises(MissingModelCredentialError):
         AgentFactory.run_preflight(config)
     config.env = {key: "test-key"}
@@ -275,7 +279,9 @@ def test_alternative_auth_remains_supported(agent, model, kwargs, env):
     "agent", ["codex", "fx", "fx-dev", "copilot-cli", "qwen-coder"]
 )
 def test_native_agent_external_default_endpoint_needs_key(agent):
-    config = AgentConfig(name=agent, model_name="openrouter/openai/gpt-6")
+    config = AgentConfig(
+        name=agent, model_name="openrouter/openai/gpt-6", model_provider=["openai"]
+    )
     with pytest.raises(MissingModelCredentialError):
         AgentFactory.run_preflight(config)
     config.env = {"OPENROUTER_API_KEY": "test-key"}

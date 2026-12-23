@@ -119,6 +119,10 @@ def test_common_options_override_only_the_selected_scoped_fields(
             base_url_destination_names={"default": "OPENAI_BASE_URL"},
         )
 
+        @classmethod
+        def check_model_provider(cls, *args, **kwargs):
+            """This probe never sends a request."""
+
     monkeypatch.setenv("OPENROUTER_API_KEY", selected)
     configured = {
         "OPENAI_API_KEY": "native-fallback",
@@ -128,6 +132,7 @@ def test_common_options_override_only_the_selected_scoped_fields(
     agent = ConnectionProbe(
         logs_dir=temp_dir,
         model_name="openrouter/openai/gpt-6",
+        model_provider=["openai"],
         extra_env=configured,
         base_url="https://router.example/v1",
         model_api_key_name=selector,

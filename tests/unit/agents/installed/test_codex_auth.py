@@ -17,6 +17,7 @@ from harbor.environments.base import ExecResult
 pytestmark = pytest.mark.usefixtures("isolated_home")
 
 
+@pytest.mark.usefixtures("without_openrouter_sidecar")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "host,explicit,expected",
@@ -46,6 +47,7 @@ async def test_openrouter_credential_precedence_reaches_native_auth(
         agent = Codex(
             logs_dir=tmp_path,
             model_name="openrouter/openai/gpt-5",
+            model_provider=["openai"],
             extra_env=explicit,
         )
         environment = AsyncMock()

@@ -21,7 +21,11 @@ from pydantic import Field
 from harbor.agents.agent_auth_resolution import require_api_key_for_default_endpoint
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.base import BaseAgent
-from harbor.agents.agent_auth_resolution import ModelConnectionSpec, ProviderAccess
+from harbor.agents.agent_auth_resolution import (
+    ModelConnectionSpec,
+    ProviderAccess,
+    parse_model_name,
+)
 from harbor.agents.options import AgentOptions
 from harbor.environments.base import BaseEnvironment, ExecResult
 from harbor.llms.litellm_config import (
@@ -29,6 +33,7 @@ from harbor.llms.litellm_config import (
     litellm_credential_kwargs,
     litellm_api_base,
     litellm_model_name,
+    pin_openrouter_provider,
 )
 from harbor.models.model_api_format import ModelApiFormat
 from harbor.models.agent.context import AgentContext
@@ -265,6 +270,32 @@ class DspyRlmAgent(BaseAgent):
     def check_model_credentials(cls, connection, *, kwargs, env, explicit_env=None):
         require_api_key_for_default_endpoint(connection, cls.name())
 
+    @classmethod
+    @override
+    def check_model_provider(cls, connection, model_name, resolve_env, **options):
+        """LiteLLM requests carry the pin."""
+
+    def _check_sub_model_pin(self) -> None:
+        sub_model = self.options.sub_model_name
+        if (
+            sub_model
+            and parse_model_name(sub_model)[0] == "openrouter"
+            and self.model_connection.model_provider is None
+        ):
+            raise ValueError(
+                f"Agent '{self.name()}' cannot pin the OpenRouter sub_model_name "
+                f"{sub_model!r}: model_provider requires an OpenRouter model_name."
+            )
+
+    def _pin_lm(self, lm: Any, model_name: str) -> None:
+        """Pin an LM's requests; its constructor reserves ``provider`` for itself."""
+        pinned = self.model_connection.model_provider
+        if pinned is not None:
+            request = {**lm.kwargs, "model": model_name}
+            pin_openrouter_provider(request, pinned)
+            del request["model"]
+            lm.kwargs = request
+
     def __init__(
         self,
         logs_dir: Path,
@@ -359,6 +390,7 @@ class DspyRlmAgent(BaseAgent):
         environment: BaseEnvironment,
         context: AgentContext,
     ) -> None:
+        self._check_sub_model_pin()
         dspy = _require_dspy()
 
         loop = asyncio.get_running_loop()
@@ -377,14 +409,17 @@ class DspyRlmAgent(BaseAgent):
         )
         file_tree = tree_result.stdout or "(empty)"
 
-        lm = dspy.LM(
+        wire_model = (
             litellm_model_name(
                 self.model_name,
                 model_api_format=self._model_api_format,
                 skip_model_parsing=self.skip_model_parsing,
             )
             if self.model_name
-            else None,
+            else None
+        )
+        lm = dspy.LM(
+            wire_model,
             **litellm_credential_kwargs(
                 self.model_connection, explicit_env=self._extra_env
             ),
@@ -393,11 +428,12 @@ class DspyRlmAgent(BaseAgent):
             ),
             max_tokens=16_000,
         )
-        sub_lm = (
-            dspy.LM(self.options.sub_model_name, max_tokens=8_000)
-            if self.options.sub_model_name
-            else None
-        )
+        if wire_model:
+            self._pin_lm(lm, wire_model)
+        sub_model = self.options.sub_model_name
+        sub_lm = dspy.LM(sub_model, max_tokens=8_000) if sub_model else None
+        if sub_model and parse_model_name(sub_model)[0] == "openrouter":
+            self._pin_lm(sub_lm, sub_model)
 
         tools = bridge.get_tools() + (self.options.extra_tools or [])
         rlm = dspy.RLM(
