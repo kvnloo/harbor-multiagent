@@ -423,6 +423,12 @@ class SidecarHandler(http.server.BaseHTTPRequestHandler):
             self._forward(self._upstream_request(models.group(0) + query))
 
     def do_POST(self) -> None:
+        # Closing with unread data resets the connection, which can lose the reply.
+        try:
+            body = self._read_body()
+        except ValueError as exc:
+            self._send_error(400, f"Invalid request body: {exc}")
+            return
         if not self._authorized():
             self._send_error(401, "Unauthorized")
             return
@@ -435,7 +441,7 @@ class SidecarHandler(http.server.BaseHTTPRequestHandler):
             self._send_error(415, "Compressed request bodies are not supported")
             return
         try:
-            payload = json.loads(self._read_body())
+            payload = json.loads(body)
         except ValueError as exc:
             self._send_error(400, f"Invalid JSON: {exc}")
             return
@@ -596,6 +602,8 @@ def start(pid_path: Path, log_path: Path) -> int:
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 1
+    # The sidecar's threads inherit this mask, which leaves both to sigwait().
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
     # The socket already listens here, so the origin is usable once printed.
     pid = os.fork()
     if pid:
@@ -618,7 +626,6 @@ def start(pid_path: Path, log_path: Path) -> int:
 
 def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[0] == "start":
-        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
         return start(Path(argv[1]), Path(argv[2]))
     if len(argv) == 2 and argv[0] == "stop":
         return stop(Path(argv[1]))

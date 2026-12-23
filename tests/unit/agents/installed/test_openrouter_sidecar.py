@@ -247,6 +247,21 @@ def test_local_credentials(sidecar, upstream, headers, accepted):
     assert upstream.requests == []
 
 
+@pytest.mark.parametrize(
+    "path,headers,status",
+    [
+        ("/v1/messages", {"Authorization": "Bearer wrong"}, 401),
+        ("/v1/embeddings", {}, 404),
+        ("/v1/messages", {"Content-Encoding": "gzip"}, 415),
+    ],
+)
+def test_refusals_reach_clients_that_send_large_bodies(sidecar, path, headers, status):
+    with pytest.raises(urllib.error.HTTPError) as error:
+        _open(f"{sidecar}{path}", {"input": "x" * 8_000_000}, headers)
+    assert error.value.code == status
+    assert "message" in json.loads(error.value.read())["error"]
+
+
 def test_client_headers_reach_the_upstream(sidecar, upstream):
     headers = {"anthropic-version": "2023-06-01", "anthropic-beta": "feature"}
     _open(f"{sidecar}/v1/messages", {"model": "m"}, headers).close()
